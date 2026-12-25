@@ -162,6 +162,19 @@ enum PDFAnnotationEngine {
     static func removeAnnotationWithPopup(_ annotation: PDFAnnotation, from page: PDFPage) {
         if let popup = annotation.popup {
             page.removeAnnotation(popup)
+            annotation.popup = nil
+        }
+        // On some macOS PDFKit versions, a reloaded /Popup may only retain its /Parent link
+        // rather than matching `annotation.popup`. Remove any linked child popups too.
+        for candidate in page.annotations {
+            guard let type = candidate.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased(),
+                  type == "popup" else {
+                continue
+            }
+            if let parent = candidate.value(forAnnotationKey: .parent) as? PDFAnnotation,
+               parent === annotation {
+                page.removeAnnotation(candidate)
+            }
         }
         page.removeAnnotation(annotation)
     }

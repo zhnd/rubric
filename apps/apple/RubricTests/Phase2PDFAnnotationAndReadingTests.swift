@@ -780,7 +780,7 @@ final class Phase2PDFAnnotationAndReadingTests: XCTestCase {
         previewHighlight.popup = popup
         p1.addAnnotation(previewHighlight)
         p1.addAnnotation(popup)
-        XCTAssertTrue(initialDoc.write(to: fileURL))
+        XCTAssertTrue(initialDoc.write(to: fileURL), "initialDoc.write(to:) failed")
 
         // Reopen in Rubric
         let reopened = try XCTUnwrap(PDFDocument(url: fileURL))
@@ -809,7 +809,10 @@ final class Phase2PDFAnnotationAndReadingTests: XCTestCase {
 
         // Selection overlap detection & direct removal work on Preview highlights.
         let reSel = try XCTUnwrap(rp1.selection(for: textBounds))
-        XCTAssertTrue(controller.hasTextMarkupOverlapping(reSel))
+        XCTAssertTrue(
+            controller.hasTextMarkupOverlapping(reSel),
+            "hasTextMarkupOverlapping returned false; textBounds=\(textBounds), reSelBounds=\(reSel.bounds(for: rp1)), annBounds=\(rp1.annotations.map { "\($0.type ?? "nil"):\($0.bounds)" })"
+        )
 
         // Recoloring replaces cleanly (dropping stale /AP) and triggers visual refresh callback.
         let id = controller.items[0].id
@@ -819,16 +822,25 @@ final class Phase2PDFAnnotationAndReadingTests: XCTestCase {
 
         // Deleting removes both the highlight AND any linked popup, and persists cleanly to disk.
         controller.deleteAnnotation(id: id)
-        XCTAssertTrue(controller.items.isEmpty)
-        XCTAssertTrue(rp1.annotations.filter(PDFAnnotationEngine.isSupportedUserAnnotation).isEmpty)
+        XCTAssertTrue(controller.items.isEmpty, "controller.items not empty after delete: \(controller.items.count)")
+        XCTAssertTrue(
+            rp1.annotations.filter(PDFAnnotationEngine.isSupportedUserAnnotation).isEmpty,
+            "supported annotations remain in memory after delete: \(rp1.annotations.map { "\($0.type ?? "nil")" })"
+        )
 
         let saved = await controller.saveNow(showToast: false)
-        XCTAssertTrue(saved)
+        XCTAssertTrue(saved, "controller.saveNow failed: \(controller.lastSaveError ?? "unknown")")
 
         let afterReload = try XCTUnwrap(PDFDocument(url: fileURL))
         let finalP1 = try XCTUnwrap(afterReload.page(at: 0))
-        XCTAssertTrue(finalP1.annotations.filter(PDFAnnotationEngine.isSupportedUserAnnotation).isEmpty)
-        XCTAssertTrue(finalP1.annotations.filter { $0.type == "Popup" }.isEmpty)
+        XCTAssertTrue(
+            finalP1.annotations.filter(PDFAnnotationEngine.isSupportedUserAnnotation).isEmpty,
+            "supported annotations remain after reload: \(finalP1.annotations.map { "\($0.type ?? "nil")" })"
+        )
+        XCTAssertTrue(
+            finalP1.annotations.filter { $0.type == "Popup" }.isEmpty,
+            "Popup annotations remain after reload: \(finalP1.annotations.map { "\($0.type ?? "nil"):\($0.bounds)" })"
+        )
     }
 
     // MARK: - 11. Background Offscreen UI Snapshot Verification (Zero Window Activation)
