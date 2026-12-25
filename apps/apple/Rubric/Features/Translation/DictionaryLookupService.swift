@@ -336,9 +336,14 @@ enum DictionaryDefinitionParser {
     }
 }
 
+@MainActor
+protocol DictionaryLookupServing: AnyObject {
+    func lookup(text: String) -> DictionaryEntry?
+}
+
 @Observable
 @MainActor
-final class DictionaryLookupService {
+final class DictionaryLookupService: DictionaryLookupServing {
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "DictionaryLookupService")
     private let synthesizer = AVSpeechSynthesizer()
     var isSpeaking: Bool = false

@@ -15,7 +15,9 @@ private final class ConversationCallbackBox {
 final class ReaderWindowCoordinator {
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "ReaderWindowCoordinator")
 
+    let settings: RubricSettingsStore
     let navigator: PDFNavigator
+    let searchController: ReaderSearchController
     let dictionaryService: DictionaryLookupService
     let translationCoordinator: TranslationCoordinator
     let adapter: A2ALocalAgyAdapter
@@ -37,9 +39,12 @@ final class ReaderWindowCoordinator {
         set { callbackBox.onCleared = newValue }
     }
 
-    init() {
+    init(settings: RubricSettingsStore? = nil) {
+        let resolvedSettings = settings ?? .shared
+        self.settings = resolvedSettings
         let nav = PDFNavigator()
         self.navigator = nav
+        self.searchController = ReaderSearchController(navigator: nav)
         self.dictionaryService = DictionaryLookupService()
         self.translationCoordinator = TranslationCoordinator()
 
@@ -47,7 +52,7 @@ final class ReaderWindowCoordinator {
         let adapter = A2ALocalAgyAdapter(
             configProvider: {
                 await MainActor.run {
-                    RubricSettingsStore.shared.makeLocalAgyConfig()
+                    resolvedSettings.makeLocalAgyConfig()
                 }
             },
             onConversationBound: { _, agyConvId in
@@ -68,7 +73,6 @@ final class ReaderWindowCoordinator {
     // MARK: - Settings & Persistence Binding
 
     func applyUserSettingsDefaults() {
-        let settings = RubricSettingsStore.shared
         navigator.displayLayout = settings.displayLayout
         navigator.displaysAsBook = settings.displaysAsBook
         navigator.paperTheme = settings.paperTheme
@@ -80,8 +84,6 @@ final class ReaderWindowCoordinator {
     }
 
     func bindPersistence(to record: DocumentRecord, modelContext: ModelContext) {
-        weak let nav = navigator
-        weak let bridge = bridgeController
         let adapter = self.adapter
 
         navigator.onPageOrScaleChanged = { [weak record] pageIndex, scaleFactor in
@@ -100,47 +102,77 @@ final class ReaderWindowCoordinator {
             }
         }
 
-        onConversationBound = { [weak record] agyConversationId in
-            guard let record else { return }
+        onConversationBound = { [weak self, weak record] agyConversationId in
+            guard let self, let record else { return }
             record.a2aContextId = agyConversationId
-            do {
-                try modelContext.save()
-            } catch {
-                Self.logger.error("Failed persisting a2aContextId: \(error.localizedDescription, privacy: .public)")
-            }
-            let total = max(nav?.pageCount ?? 0, record.pageCount, 1)
-            let page = CoordinateMapper.clampOneBasedPage(nav?.currentPage ?? 1, pageCount: total)
-            bridge?.updateDocument(
-                DocumentMetadata(
-                    docId: record.id.uuidString,
-                    title: record.title,
-                    pageCount: total,
-                    currentPage: page,
-                    a2aContextId: record.a2aContextId
-                )
+            self.persistAndSyncConversationContext(
+                for: record,
+                modelContext: modelContext,
+                errorContext: "persisting a2aContextId"
             )
         }
 
-        onConversationCleared = { [weak record] in
-            guard let record else { return }
+        onConversationCleared = { [weak self, weak record] in
+            guard let self, let record else { return }
             record.a2aContextId = nil
-            do {
-                try modelContext.save()
-            } catch {
-                Self.logger.error("Failed clearing stale a2aContextId: \(error.localizedDescription, privacy: .public)")
-            }
-            let total = max(nav?.pageCount ?? 0, record.pageCount, 1)
-            let page = CoordinateMapper.clampOneBasedPage(nav?.currentPage ?? 1, pageCount: total)
-            bridge?.updateDocument(
-                DocumentMetadata(
-                    docId: record.id.uuidString,
-                    title: record.title,
-                    pageCount: total,
-                    currentPage: page,
-                    a2aContextId: record.a2aContextId
-                )
+            self.persistAndSyncConversationContext(
+                for: record,
+                modelContext: modelContext,
+                errorContext: "clearing stale a2aContextId"
             )
         }
+    }
+
+    private func persistAndSyncConversationContext(
+        for record: DocumentRecord,
+        modelContext: ModelContext,
+        errorContext: String
+    ) {
+        do {
+            try modelContext.save()
+        } catch {
+            Self.logger.error("Failed \(errorContext, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+        bridgeController.updateDocument(makeMetadata(for: record))
+    }
+
+    func activateSession(
+        _ session: LoadedReaderDocumentSession,
+        modelContext: ModelContext
+    ) async {
+        bindPersistence(to: session.record, modelContext: modelContext)
+
+        if session.migratedLegacyCount > 0 {
+            annotationController.showTemporaryStatus("已迁移 \(session.migratedLegacyCount) 条旧版高亮至标准 PDF")
+        }
+        if let migrationError = session.migrationErrorMessage {
+            annotationController.lastSaveError = migrationError
+        }
+
+        annotationController.configure(
+            document: session.pdfDocument,
+            fileURL: session.fileURL,
+            documentRecord: session.record,
+            modelContext: modelContext
+        )
+        navigator.load(
+            document: session.pdfDocument,
+            initialPageIndex: session.record.lastPageIndex,
+            initialScaleFactor: session.record.lastScaleFactor
+        )
+
+        await adapter.setActiveDocumentContext(
+            documentId: session.record.id.uuidString,
+            agyConversationId: session.record.a2aContextId
+        )
+        if let docSnapshot = navigator.makeDocumentContextSnapshot(
+            documentId: session.record.id.uuidString,
+            title: session.record.title,
+            filePath: session.fileURL.path
+        ) {
+            await adapter.setActiveDocumentSnapshot(docSnapshot)
+        }
+        bridgeController.updateDocument(makeMetadata(for: session.record))
     }
 
     func makeMetadata(for record: DocumentRecord) -> DocumentMetadata {
@@ -170,8 +202,8 @@ final class ReaderWindowCoordinator {
 
     func selectMarkupTool(kind: PDFMarkupKind, color: PDFMarkupColor, enableContinuous: Bool? = nil) {
         navigator.selectMarkupTool(kind: kind, color: color, enableContinuous: enableContinuous)
-        RubricSettingsStore.shared.preferredMarkupKind = kind
-        RubricSettingsStore.shared.preferredMarkupColor = color
+        settings.preferredMarkupKind = kind
+        settings.preferredMarkupColor = color
     }
 
     /// Preview behavior: if text is selected, immediately apply/toggle markup; otherwise toggle continuous mode.
@@ -220,12 +252,12 @@ final class ReaderWindowCoordinator {
 
     func applyDisplayLayout(_ layout: PDFDisplayLayout) {
         navigator.setDisplayLayout(layout)
-        RubricSettingsStore.shared.displayLayout = layout
+        settings.displayLayout = layout
     }
 
     func setDisplaysAsBook(_ enabled: Bool) {
         navigator.setDisplaysAsBook(enabled)
-        RubricSettingsStore.shared.displaysAsBook = enabled
+        settings.displaysAsBook = enabled
     }
 
     func toggleDisplaysAsBook() {
@@ -234,12 +266,33 @@ final class ReaderWindowCoordinator {
 
     func applyPaperTheme(_ theme: PDFPaperTheme) {
         navigator.setPaperTheme(theme)
-        RubricSettingsStore.shared.paperTheme = theme
+        settings.paperTheme = theme
     }
 
     func dismissTranslationPopover() {
         navigator.clearCtrlHoverHighlight()
         translationCoordinator.dismiss()
+    }
+
+    @discardableResult
+    func dismissHighestPriorityOverlay() -> Bool {
+        if searchController.isPresented {
+            searchController.dismiss()
+            return true
+        }
+        if annotationController.activeEdit != nil {
+            annotationController.dismissEdit()
+            return true
+        }
+        if translationCoordinator.isPresented {
+            dismissTranslationPopover()
+            return true
+        }
+        if navigator.markupTool.continuousEnabled {
+            navigator.toggleContinuousMarkup()
+            return true
+        }
+        return false
     }
 }
 

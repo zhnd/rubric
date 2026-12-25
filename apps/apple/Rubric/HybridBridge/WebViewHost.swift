@@ -4,6 +4,29 @@ import SwiftUI
 import WebKit
 
 @MainActor
+protocol PDFBridgeServing: AnyObject {
+    var pageCount: Int { get }
+    var currentPage: Int { get }
+    @discardableResult
+    func jumpTo(page: Int, rects: [[Double]]?, flash: Bool, recordHistory: Bool) -> Bool
+    func getPageText(pages: [Int]) -> [String: String]
+    func getOutline() -> [OutlineItem]
+}
+
+protocol A2ABridgeRouting: Sendable {
+    func handleFetch(params: A2AFetchParams) async -> A2AFetchResult
+    func startStream(
+        params: A2AStreamStartParams,
+        emit: @escaping @Sendable (A2AStreamEventPayload) async -> Void
+    ) async -> A2AStreamStartResult
+    func cancelStream(streamId: String, taskId: String?) async -> Bool
+    func cancelAll() async
+}
+
+extension PDFNavigator: PDFBridgeServing {}
+extension A2ALocalAgyAdapter: A2ABridgeRouting {}
+
+@MainActor
 protocol WebBridgeProtocol: AnyObject {
     func pushEvent(_ event: BridgePushEvent)
     func enqueueQuote(_ payload: AttachQuotePayload)
@@ -18,8 +41,8 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "WebBridgeController")
 
     weak var webView: WKWebView?
-    let navigator: PDFNavigator
-    let adapter: A2ALocalAgyAdapter
+    let navigator: any PDFBridgeServing
+    let adapter: any A2ABridgeRouting
 
     var colorScheme: BridgeColorScheme
     var accentHex: String
@@ -30,14 +53,20 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
     private var pendingQuotes: [AttachQuotePayload] = []
     var pendingQuoteCount: Int { pendingQuotes.count }
     private let remoteEndpointResolver: @MainActor (String) -> URL?
+    private let externalURLOpener: @MainActor (URL) -> Bool
+    private let remoteHTTPExecutor: @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     init(
-        navigator: PDFNavigator,
-        adapter: A2ALocalAgyAdapter,
+        navigator: any PDFBridgeServing,
+        adapter: any A2ABridgeRouting,
         colorScheme: BridgeColorScheme = .light,
         accentHex: String = NSColor.controlAccentColor.rubricHexString,
         documentMetadata: DocumentMetadata? = nil,
-        remoteEndpointResolver: @escaping @MainActor (String) -> URL? = { _ in nil }
+        remoteEndpointResolver: @escaping @MainActor (String) -> URL? = { _ in nil },
+        externalURLOpener: @escaping @MainActor (URL) -> Bool = { NSWorkspace.shared.open($0) },
+        remoteHTTPExecutor: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = {
+            try await URLSession.shared.data(for: $0)
+        }
     ) {
         self.navigator = navigator
         self.adapter = adapter
@@ -45,6 +74,8 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
         self.accentHex = accentHex
         self.documentMetadata = documentMetadata
         self.remoteEndpointResolver = remoteEndpointResolver
+        self.externalURLOpener = externalURLOpener
+        self.remoteHTTPExecutor = remoteHTTPExecutor
         super.init()
     }
 
@@ -186,11 +217,11 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
 
     // MARK: - RPC Dispatch
 
-    private struct RPCError: Error {
+    struct RPCError: Error, Equatable {
         let message: String
     }
 
-    private func dispatchRPC(
+    func dispatchRPC(
         method: BridgeMethodName,
         paramsData: Data
     ) async -> Result<Any, RPCError> {
@@ -272,7 +303,7 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
                       scheme == "http" || scheme == "https" else {
                     return try encodeReply(OkResult(ok: false))
                 }
-                let opened = NSWorkspace.shared.open(url)
+                let opened = externalURLOpener(url)
                 return try encodeReply(OkResult(ok: opened))
             }
         } catch {
@@ -323,7 +354,7 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
         }
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await remoteHTTPExecutor(request)
             let http = response as? HTTPURLResponse
             var respHeaders: [String: String] = [:]
             if let allHeaders = http?.allHeaderFields {
@@ -338,10 +369,18 @@ final class WebBridgeController: NSObject, WebBridgeProtocol, WKScriptMessageHan
                 body: bodyText
             )
         } catch {
+            let encodedErrorBody: String
+            do {
+                let data = try JSONEncoder().encode(["error": error.localizedDescription])
+                encodedErrorBody = String(data: data, encoding: .utf8) ?? "{\"error\":\"Remote request failed\"}"
+            } catch let encodeError {
+                Self.logger.error("Failed encoding remote fetch error body: \(encodeError.localizedDescription, privacy: .public)")
+                encodedErrorBody = "{\"error\":\"Remote request failed\"}"
+            }
             return A2AFetchResult(
                 status: 502,
                 headers: ["Content-Type": "application/json"],
-                body: "{\"error\":\"\(error.localizedDescription)\"}"
+                body: encodedErrorBody
             )
         }
     }

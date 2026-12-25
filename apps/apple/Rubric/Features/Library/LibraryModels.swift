@@ -187,44 +187,47 @@ enum RubricSettingsKeys {
 final class RubricSettingsStore {
     static let shared = RubricSettingsStore()
 
+    @ObservationIgnored
+    private let userDefaults: UserDefaults
+
     var agyBinaryPath: String {
-        didSet { UserDefaults.standard.set(agyBinaryPath, forKey: RubricSettingsKeys.agyBinaryPath) }
+        didSet { userDefaults.set(agyBinaryPath, forKey: RubricSettingsKeys.agyBinaryPath) }
     }
 
     var agyModel: String {
-        didSet { UserDefaults.standard.set(agyModel, forKey: RubricSettingsKeys.agyModel) }
+        didSet { userDefaults.set(agyModel, forKey: RubricSettingsKeys.agyModel) }
     }
 
     var agyEffort: String {
-        didSet { UserDefaults.standard.set(agyEffort, forKey: RubricSettingsKeys.agyEffort) }
+        didSet { userDefaults.set(agyEffort, forKey: RubricSettingsKeys.agyEffort) }
     }
 
     var useNoServer: Bool {
-        didSet { UserDefaults.standard.set(useNoServer, forKey: RubricSettingsKeys.useNoServer) }
+        didSet { userDefaults.set(useNoServer, forKey: RubricSettingsKeys.useNoServer) }
     }
 
     var targetLanguageIdentifier: String {
-        didSet { UserDefaults.standard.set(targetLanguageIdentifier, forKey: RubricSettingsKeys.targetLanguage) }
+        didSet { userDefaults.set(targetLanguageIdentifier, forKey: RubricSettingsKeys.targetLanguage) }
     }
 
     var paperThemeRaw: String {
-        didSet { UserDefaults.standard.set(paperThemeRaw, forKey: RubricSettingsKeys.paperTheme) }
+        didSet { userDefaults.set(paperThemeRaw, forKey: RubricSettingsKeys.paperTheme) }
     }
 
     var displayLayoutRaw: String {
-        didSet { UserDefaults.standard.set(displayLayoutRaw, forKey: RubricSettingsKeys.displayLayout) }
+        didSet { userDefaults.set(displayLayoutRaw, forKey: RubricSettingsKeys.displayLayout) }
     }
 
     var displaysAsBook: Bool {
-        didSet { UserDefaults.standard.set(displaysAsBook, forKey: RubricSettingsKeys.displaysAsBook) }
+        didSet { userDefaults.set(displaysAsBook, forKey: RubricSettingsKeys.displaysAsBook) }
     }
 
     var preferredMarkupKindRaw: String {
-        didSet { UserDefaults.standard.set(preferredMarkupKindRaw, forKey: RubricSettingsKeys.markupKind) }
+        didSet { userDefaults.set(preferredMarkupKindRaw, forKey: RubricSettingsKeys.markupKind) }
     }
 
     var preferredMarkupColorRaw: String {
-        didSet { UserDefaults.standard.set(preferredMarkupColorRaw, forKey: RubricSettingsKeys.markupColor) }
+        didSet { userDefaults.set(preferredMarkupColorRaw, forKey: RubricSettingsKeys.markupColor) }
     }
 
     var paperTheme: PDFPaperTheme {
@@ -247,20 +250,20 @@ final class RubricSettingsStore {
         set { preferredMarkupColorRaw = newValue.rawValue }
     }
 
-    init() {
-        let defaults = UserDefaults.standard
-        let storedPath = defaults.string(forKey: RubricSettingsKeys.agyBinaryPath)
+    init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+        let storedPath = userDefaults.string(forKey: RubricSettingsKeys.agyBinaryPath)
         self.agyBinaryPath = (storedPath?.isEmpty == false) ? (storedPath ?? "/opt/homebrew/bin/agy") : "/opt/homebrew/bin/agy"
-        self.agyModel = defaults.string(forKey: RubricSettingsKeys.agyModel) ?? ""
-        self.agyEffort = defaults.string(forKey: RubricSettingsKeys.agyEffort) ?? ""
-        self.useNoServer = defaults.bool(forKey: RubricSettingsKeys.useNoServer)
-        let storedLang = defaults.string(forKey: RubricSettingsKeys.targetLanguage)
+        self.agyModel = userDefaults.string(forKey: RubricSettingsKeys.agyModel) ?? ""
+        self.agyEffort = userDefaults.string(forKey: RubricSettingsKeys.agyEffort) ?? ""
+        self.useNoServer = userDefaults.bool(forKey: RubricSettingsKeys.useNoServer)
+        let storedLang = userDefaults.string(forKey: RubricSettingsKeys.targetLanguage)
         self.targetLanguageIdentifier = (storedLang?.isEmpty == false) ? (storedLang ?? "zh-Hans") : "zh-Hans"
-        self.paperThemeRaw = defaults.string(forKey: RubricSettingsKeys.paperTheme) ?? PDFPaperTheme.original.rawValue
-        self.displayLayoutRaw = defaults.string(forKey: RubricSettingsKeys.displayLayout) ?? PDFDisplayLayout.singlePageContinuous.rawValue
-        self.displaysAsBook = defaults.bool(forKey: RubricSettingsKeys.displaysAsBook)
-        self.preferredMarkupKindRaw = defaults.string(forKey: RubricSettingsKeys.markupKind) ?? PDFMarkupKind.highlight.rawValue
-        self.preferredMarkupColorRaw = defaults.string(forKey: RubricSettingsKeys.markupColor) ?? PDFMarkupColor.yellow.rawValue
+        self.paperThemeRaw = userDefaults.string(forKey: RubricSettingsKeys.paperTheme) ?? PDFPaperTheme.original.rawValue
+        self.displayLayoutRaw = userDefaults.string(forKey: RubricSettingsKeys.displayLayout) ?? PDFDisplayLayout.singlePageContinuous.rawValue
+        self.displaysAsBook = userDefaults.bool(forKey: RubricSettingsKeys.displaysAsBook)
+        self.preferredMarkupKindRaw = userDefaults.string(forKey: RubricSettingsKeys.markupKind) ?? PDFMarkupKind.highlight.rawValue
+        self.preferredMarkupColorRaw = userDefaults.string(forKey: RubricSettingsKeys.markupColor) ?? PDFMarkupColor.yellow.rawValue
     }
 
     func makeLocalAgyConfig() -> LocalAgyConfig {

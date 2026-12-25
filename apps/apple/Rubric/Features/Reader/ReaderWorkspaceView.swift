@@ -1,13 +1,10 @@
 import AppKit
-import OSLog
 import PDFKit
 import SwiftData
 import SwiftUI
 import Translation
 
 struct ReaderWorkspaceView: View {
-    private static let logger = Logger(subsystem: "dev.rubric.app", category: "ReaderWorkspaceView")
-
     let documentID: UUID?
 
     @Environment(\.modelContext) private var modelContext
@@ -23,17 +20,16 @@ struct ReaderWorkspaceView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     @State private var sidebarTab: ReaderSidebarTab = .thumbnails
     @State private var isInspectorPresented: Bool = false
-    @State private var isSearchPresented: Bool = false
-    @State private var isSearchCaseSensitive: Bool = false
-    @State private var isSearchResultsExpanded: Bool = false
     @State private var isGoToPagePresented: Bool = false
-    @State private var searchInput: String = ""
-    @State private var activeSearchIndex: Int = 0
     @FocusState private var isSearchFieldFocused: Bool
     @State private var loadedDocumentID: UUID?
 
     private var annotationController: PDFAnnotationController {
         coordinator.annotationController
+    }
+
+    private var searchController: ReaderSearchController {
+        coordinator.searchController
     }
 
     private var isCurrentPageBookmarked: Bool {
@@ -121,14 +117,14 @@ struct ReaderWorkspaceView: View {
                         isSidebarHidden: columnVisibility == .detailOnly,
                         selectedSidebarTab: sidebarTab,
                         isCurrentPageBookmarked: isCurrentPageBookmarked,
-                        isSearchPresented: isSearchPresented,
+                        isSearchPresented: searchController.isPresented,
                         onHideSidebar: {
                             withAnimation { columnVisibility = .detailOnly }
                         },
                         onSelectSidebarTab: selectSidebarTab,
                         onToggleBookmark: toggleCurrentPageBookmark,
                         onToggleSearch: {
-                            if isSearchPresented { dismissSearchBar() } else { presentAndFocusSearchBar() }
+                            if searchController.isPresented { dismissSearchBar() } else { presentAndFocusSearchBar() }
                         },
                         onMarkupPrimaryClick: { coordinator.handleToolbarMarkupPrimaryClick() },
                         onSelectMarkup: { kind, color in
@@ -274,18 +270,19 @@ struct ReaderWorkspaceView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-                if isSearchPresented {
+                if searchController.isPresented {
+                    @Bindable var search = searchController
                     PDFSearchOverlayView(
-                        query: $searchInput,
-                        caseSensitive: $isSearchCaseSensitive,
-                        showResultsList: $isSearchResultsExpanded,
-                        matches: coordinator.navigator.searchMatches,
-                        activeIndex: activeSearchIndex,
+                        query: $search.query,
+                        caseSensitive: $search.caseSensitive,
+                        showResultsList: $search.isResultsExpanded,
+                        matches: search.matches,
+                        activeIndex: search.activeIndex,
                         isFocused: $isSearchFieldFocused,
-                        onQueryChanged: handleSearchQueryChanged,
-                        onNext: { stepSearchMatch(delta: 1) },
-                        onPrevious: { stepSearchMatch(delta: -1) },
-                        onSelectMatch: { jumpToSearchMatch(at: $0) },
+                        onQueryChanged: { search.handleQueryChanged() },
+                        onNext: { search.step(delta: 1) },
+                        onPrevious: { search.step(delta: -1) },
+                        onSelectMatch: { search.selectMatch(at: $0) },
                         onDismiss: dismissSearchBar
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -314,84 +311,34 @@ struct ReaderWorkspaceView: View {
         loadedDocumentID = documentID
         coordinator.applyUserSettingsDefaults()
 
-        do {
-            let descriptor = FetchDescriptor<DocumentRecord>(predicate: #Predicate { $0.id == documentID })
-            guard let record = try modelContext.fetch(descriptor).first else {
-                loadErrorMessage = "文库中找不到该文档记录。"
-                return
-            }
+        switch ReaderDocumentSessionLoader.live.load(documentID: documentID, modelContext: modelContext) {
+        case .loaded(let session):
+            documentRecord = session.record
+            pdfDocument = session.pdfDocument
+            bookmarks = session.bookmarks
+            missingFilePath = nil
+            loadErrorMessage = nil
+            await coordinator.activateSession(session, modelContext: modelContext)
 
+        case .missingFile(let record, let lastKnownPath):
             documentRecord = record
-            coordinator.bindPersistence(to: record, modelContext: modelContext)
+            pdfDocument = nil
+            missingFilePath = lastKnownPath
+            loadErrorMessage = nil
 
-            switch DocumentImporter.resolveURL(for: record, modelContext: modelContext) {
-            case .success(let fileURL):
-                missingFilePath = nil
-                guard let pdfDoc = PDFDocument(url: fileURL) else {
-                    loadErrorMessage = "无法解析 PDF 文件：\(fileURL.lastPathComponent)"
-                    return
-                }
-                pdfDocument = pdfDoc
-                loadErrorMessage = nil
-
-                do {
-                    let migrated = try PDFAnnotationEngine.migrateLegacyAnnotationsIfNeeded(
-                        document: pdfDoc,
-                        documentRecord: record,
-                        fileURL: fileURL,
-                        modelContext: modelContext
-                    )
-                    if migrated > 0 {
-                        annotationController.showTemporaryStatus("已迁移 \(migrated) 条旧版高亮至标准 PDF")
-                    }
-                } catch {
-                    Self.logger.error("Legacy annotation migration failed: \(error.localizedDescription, privacy: .public)")
-                    annotationController.lastSaveError = "旧版高亮迁移失败：\(error.localizedDescription)"
-                }
-
-                annotationController.configure(
-                    document: pdfDoc,
-                    fileURL: fileURL,
-                    documentRecord: record,
-                    modelContext: modelContext
-                )
-                bookmarks = ReaderBookmarkService.loadBookmarks(for: documentID, modelContext: modelContext)
-                coordinator.navigator.load(
-                    document: pdfDoc,
-                    initialPageIndex: record.lastPageIndex,
-                    initialScaleFactor: record.lastScaleFactor
-                )
-
-                await coordinator.adapter.setActiveDocumentContext(
-                    documentId: record.id.uuidString,
-                    agyConversationId: record.a2aContextId
-                )
-                if let docSnapshot = coordinator.navigator.makeDocumentContextSnapshot(
-                    documentId: record.id.uuidString,
-                    title: record.title,
-                    filePath: fileURL.path
-                ) {
-                    await coordinator.adapter.setActiveDocumentSnapshot(docSnapshot)
-                }
-                coordinator.bridgeController.updateDocument(coordinator.makeMetadata(for: record))
-
-            case .failure(let err):
-                if case .fileMissing(let lastKnownPath) = err {
-                    missingFilePath = lastKnownPath
-                } else {
-                    loadErrorMessage = err.localizedDescription
-                }
-            }
-        } catch {
-            loadErrorMessage = error.localizedDescription
+        case .failed(let record, let message):
+            documentRecord = record
+            pdfDocument = nil
+            missingFilePath = nil
+            loadErrorMessage = message
         }
     }
 
     private func makeReaderCommands() -> ReaderCommandActions {
         ReaderCommandActions(
             toggleSearch: { presentAndFocusSearchBar() },
-            findNext: { stepSearchMatch(delta: 1) },
-            findPrevious: { stepSearchMatch(delta: -1) },
+            findNext: { searchController.step(delta: 1) },
+            findPrevious: { searchController.step(delta: -1) },
             zoomIn: { coordinator.navigator.zoomIn() },
             zoomOut: { coordinator.navigator.zoomOut() },
             actualSize: { coordinator.navigator.setActualSize() },
@@ -417,23 +364,11 @@ struct ReaderWorkspaceView: View {
     // MARK: - User Actions
 
     private func handleEscapeKey() -> KeyPress.Result {
-        if isSearchPresented {
+        if searchController.isPresented {
             dismissSearchBar()
             return .handled
         }
-        if annotationController.activeEdit != nil {
-            annotationController.dismissEdit()
-            return .handled
-        }
-        if coordinator.translationCoordinator.isPresented {
-            coordinator.dismissTranslationPopover()
-            return .handled
-        }
-        if coordinator.navigator.markupTool.continuousEnabled {
-            coordinator.navigator.toggleContinuousMarkup()
-            return .handled
-        }
-        return .ignored
+        return coordinator.dismissHighestPriorityOverlay() ? .handled : .ignored
     }
 
     private func handleSelectionAction(_ action: PDFSelectionAction, _ selection: PDFSelectionContext) {
@@ -442,13 +377,13 @@ struct ReaderWorkspaceView: View {
             coordinator.translationCoordinator.showDictionaryLookup(
                 for: selection,
                 dictionaryService: coordinator.dictionaryService,
-                targetLanguageIdentifier: RubricSettingsStore.shared.targetLanguageIdentifier,
+                targetLanguageIdentifier: coordinator.settings.targetLanguageIdentifier,
                 modelContext: modelContext
             )
         case .translate:
             coordinator.translationCoordinator.translateSelection(
                 selection,
-                targetLanguageIdentifier: RubricSettingsStore.shared.targetLanguageIdentifier,
+                targetLanguageIdentifier: coordinator.settings.targetLanguageIdentifier,
                 modelContext: modelContext,
                 dictionaryService: coordinator.dictionaryService,
                 trigger: .manualBar
@@ -529,7 +464,7 @@ struct ReaderWorkspaceView: View {
         annotationController.dismissEdit()
         coordinator.translationCoordinator.translateSelection(
             selection,
-            targetLanguageIdentifier: RubricSettingsStore.shared.targetLanguageIdentifier,
+            targetLanguageIdentifier: coordinator.settings.targetLanguageIdentifier,
             modelContext: modelContext,
             dictionaryService: coordinator.dictionaryService,
             trigger: .ctrlMouse
@@ -594,17 +529,15 @@ struct ReaderWorkspaceView: View {
     }
 
     private func presentAndFocusSearchBar() {
-        withAnimation(.easeOut(duration: 0.14)) { isSearchPresented = true }
+        withAnimation(.easeOut(duration: 0.14)) { searchController.present() }
         Task { @MainActor in isSearchFieldFocused = true }
     }
 
     private func dismissSearchBar() {
         isSearchFieldFocused = false
         withAnimation(.easeIn(duration: 0.12)) {
-            isSearchPresented = false
-            isSearchResultsExpanded = false
+            searchController.dismiss()
         }
-        coordinator.navigator.clearSearch()
     }
 
     private func toggleSidebarVisibility() {
@@ -620,32 +553,5 @@ struct ReaderWorkspaceView: View {
                 columnVisibility = .all
             }
         }
-    }
-
-    private func handleSearchQueryChanged() {
-        if searchInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            coordinator.navigator.clearSearch()
-            activeSearchIndex = 0
-        } else {
-            coordinator.navigator.search(searchInput, caseSensitive: isSearchCaseSensitive)
-            activeSearchIndex = 0
-            if !coordinator.navigator.searchMatches.isEmpty {
-                jumpToSearchMatch(at: 0)
-            }
-        }
-    }
-
-    private func stepSearchMatch(delta: Int) {
-        let matches = coordinator.navigator.searchMatches
-        guard !matches.isEmpty else { return }
-        jumpToSearchMatch(at: (activeSearchIndex + delta + matches.count) % matches.count)
-    }
-
-    private func jumpToSearchMatch(at index: Int) {
-        let matches = coordinator.navigator.searchMatches
-        guard matches.indices.contains(index) else { return }
-        activeSearchIndex = index
-        let match = matches[index]
-        _ = coordinator.navigator.jumpTo(page: match.page, rects: match.rects, flash: true, recordHistory: true)
     }
 }

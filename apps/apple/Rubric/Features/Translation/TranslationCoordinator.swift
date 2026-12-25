@@ -169,6 +169,69 @@ enum TranslationPhase: Equatable, Sendable {
     case failed(message: String)
 }
 
+struct CachedTranslationEntry: Equatable, Sendable {
+    let sourceText: String
+    let translatedText: String
+    let sourceLang: String
+    let targetLang: String
+}
+
+@MainActor
+protocol TranslationCacheStoring: AnyObject {
+    func lookup(hashKey: String) -> CachedTranslationEntry?
+    func store(hashKey: String, entry: CachedTranslationEntry)
+}
+
+@MainActor
+final class SwiftDataTranslationCacheStore: TranslationCacheStoring {
+    private static let logger = Logger(subsystem: "dev.rubric.app", category: "SwiftDataTranslationCacheStore")
+    private let modelContext: ModelContext
+
+    init(modelContext: ModelContext) {
+        self.modelContext = modelContext
+    }
+
+    func lookup(hashKey: String) -> CachedTranslationEntry? {
+        do {
+            let descriptor = FetchDescriptor<TranslationCache>(
+                predicate: #Predicate { $0.hashKey == hashKey }
+            )
+            guard let record = try modelContext.fetch(descriptor).first else {
+                return nil
+            }
+            return CachedTranslationEntry(
+                sourceText: record.sourceText,
+                translatedText: record.translatedText,
+                sourceLang: record.sourceLang,
+                targetLang: record.targetLang
+            )
+        } catch {
+            Self.logger.error("Failed to query TranslationCache: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    func store(hashKey: String, entry: CachedTranslationEntry) {
+        if lookup(hashKey: hashKey) != nil {
+            return
+        }
+        let record = TranslationCache(
+            hashKey: hashKey,
+            sourceText: entry.sourceText,
+            translatedText: entry.translatedText,
+            sourceLang: entry.sourceLang,
+            targetLang: entry.targetLang,
+            updatedAt: .now
+        )
+        modelContext.insert(record)
+        do {
+            try modelContext.save()
+        } catch {
+            Self.logger.error("Failed to persist TranslationCache: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class TranslationCoordinator {
@@ -187,7 +250,7 @@ final class TranslationCoordinator {
     private var activeTargetLanguage: String = "zh-Hans"
     private var activeHashKey: String = ""
     private var activeContextHashKey: String?
-    private var activeModelContext: ModelContext?
+    private var activeCacheStore: (any TranslationCacheStoring)?
     private var needsPrimaryTranslation: Bool = false
     private var needsContextTranslation: Bool = false
 
@@ -204,9 +267,24 @@ final class TranslationCoordinator {
 
     func showDictionaryLookup(
         for selection: PDFSelectionContext,
-        dictionaryService: DictionaryLookupService,
+        dictionaryService: any DictionaryLookupServing,
         targetLanguageIdentifier: String = "zh-Hans",
         modelContext: ModelContext? = nil
+    ) {
+        let cacheStore = modelContext.map(SwiftDataTranslationCacheStore.init(modelContext:))
+        showDictionaryLookup(
+            for: selection,
+            dictionaryService: dictionaryService,
+            targetLanguageIdentifier: targetLanguageIdentifier,
+            cacheStore: cacheStore
+        )
+    }
+
+    func showDictionaryLookup(
+        for selection: PDFSelectionContext,
+        dictionaryService: any DictionaryLookupServing,
+        targetLanguageIdentifier: String = "zh-Hans",
+        cacheStore: (any TranslationCacheStoring)?
     ) {
         let normalized = selection.cleanedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
@@ -229,11 +307,11 @@ final class TranslationCoordinator {
         isContextTranslating = false
 
         // Also run quick translation alongside dictionary so the user gets both concise translation + full Oxford definitions.
-        if let modelContext {
+        if let cacheStore {
             startTranslationPipeline(
                 for: snapshot,
                 targetLanguageIdentifier: self.targetLanguageIdentifier,
-                modelContext: modelContext
+                cacheStore: cacheStore
             )
         } else {
             clearPendingJob()
@@ -245,7 +323,23 @@ final class TranslationCoordinator {
         _ selection: PDFSelectionContext,
         targetLanguageIdentifier: String,
         modelContext: ModelContext,
-        dictionaryService: DictionaryLookupService? = nil,
+        dictionaryService: (any DictionaryLookupServing)? = nil,
+        trigger: TranslationTrigger = .manualBar
+    ) {
+        translateSelection(
+            selection,
+            targetLanguageIdentifier: targetLanguageIdentifier,
+            cacheStore: SwiftDataTranslationCacheStore(modelContext: modelContext),
+            dictionaryService: dictionaryService,
+            trigger: trigger
+        )
+    }
+
+    func translateSelection(
+        _ selection: PDFSelectionContext,
+        targetLanguageIdentifier: String,
+        cacheStore: any TranslationCacheStoring,
+        dictionaryService: (any DictionaryLookupServing)? = nil,
         trigger: TranslationTrigger = .manualBar
     ) {
         let normalized = selection.cleanedText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -285,13 +379,13 @@ final class TranslationCoordinator {
         )
 
         panelMode = .active(request: snapshot, dictionaryEntry: dictionaryEntry)
-        startTranslationPipeline(for: snapshot, targetLanguageIdentifier: targetLang, modelContext: modelContext)
+        startTranslationPipeline(for: snapshot, targetLanguageIdentifier: targetLang, cacheStore: cacheStore)
     }
 
     private func startTranslationPipeline(
         for snapshot: TranslationRequestSnapshot,
         targetLanguageIdentifier: String,
-        modelContext: ModelContext
+        cacheStore: any TranslationCacheStoring
     ) {
         let pair = TranslationLanguageDetector.resolveLanguagePair(
             text: snapshot.sourceText,
@@ -309,13 +403,13 @@ final class TranslationCoordinator {
             targetLang: targetLangId
         )
 
-        let cachedPrimary = fetchCachedTranslation(hashKey: primaryHash, modelContext: modelContext)
+        let cachedPrimary = cacheStore.lookup(hashKey: primaryHash)
 
         let contextSentence = snapshot.isShortTerm ? snapshot.contextSentence : nil
         let contextHash: String? = contextSentence.map {
             Self.cacheKey(sourceText: $0, sourceLang: sourceLangId, targetLang: targetLangId)
         }
-        let cachedContext = contextHash.flatMap { fetchCachedTranslation(hashKey: $0, modelContext: modelContext) }
+        let cachedContext = contextHash.flatMap { cacheStore.lookup(hashKey: $0) }
 
         if let cachedPrimary {
             phase = .translated(
@@ -349,7 +443,7 @@ final class TranslationCoordinator {
         activeTargetLanguage = targetLangId
         activeHashKey = primaryHash
         activeContextHashKey = contextHash
-        activeModelContext = modelContext
+        activeCacheStore = cacheStore
         needsPrimaryTranslation = needPrimary
         needsContextTranslation = needContext
 
@@ -512,21 +606,9 @@ final class TranslationCoordinator {
         activeContextSentence = nil
         activeHashKey = ""
         activeContextHashKey = nil
-        activeModelContext = nil
+        activeCacheStore = nil
         needsPrimaryTranslation = false
         needsContextTranslation = false
-    }
-
-    private func fetchCachedTranslation(hashKey: String, modelContext: ModelContext) -> TranslationCache? {
-        do {
-            let descriptor = FetchDescriptor<TranslationCache>(
-                predicate: #Predicate { $0.hashKey == hashKey }
-            )
-            return try modelContext.fetch(descriptor).first
-        } catch {
-            Self.logger.error("Failed to query TranslationCache: \(error.localizedDescription, privacy: .public)")
-            return nil
-        }
     }
 
     private func persistCache(
@@ -536,24 +618,15 @@ final class TranslationCoordinator {
         sourceLang: String,
         targetLang: String
     ) {
-        guard let modelContext = activeModelContext else { return }
-        if fetchCachedTranslation(hashKey: hashKey, modelContext: modelContext) != nil {
-            return
-        }
-        let entry = TranslationCache(
+        activeCacheStore?.store(
             hashKey: hashKey,
-            sourceText: sourceText,
-            translatedText: translatedText,
-            sourceLang: sourceLang,
-            targetLang: targetLang,
-            updatedAt: .now
+            entry: CachedTranslationEntry(
+                sourceText: sourceText,
+                translatedText: translatedText,
+                sourceLang: sourceLang,
+                targetLang: targetLang
+            )
         )
-        modelContext.insert(entry)
-        do {
-            try modelContext.save()
-        } catch {
-            Self.logger.error("Failed to persist TranslationCache: \(error.localizedDescription, privacy: .public)")
-        }
     }
 
     private func sanitizedContextSentence(_ candidate: String?, sourceText: String) -> String? {
