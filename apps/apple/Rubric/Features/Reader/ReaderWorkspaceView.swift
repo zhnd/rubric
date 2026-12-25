@@ -107,6 +107,9 @@ struct ReaderWorkspaceView: View {
             }
         } detail: {
             centerReaderContent
+                .overlay(alignment: .top) {
+                    Divider()
+                }
                 .navigationTitle(documentRecord?.title ?? "Rubric 阅读器")
                 .navigationSubtitle(pageSubtitle)
                 .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
@@ -168,7 +171,7 @@ struct ReaderWorkspaceView: View {
         .background(
             WindowLifecycleObserver(
                 onWindowAttached: { window in
-                    window.titlebarSeparatorStyle = .line
+                    window.titlebarSeparatorStyle = .none
                     if let windowUndo = window.undoManager {
                         annotationController.updateUndoManager(windowUndo)
                         coordinator.navigator.pdfView?.customUndoManager = windowUndo
