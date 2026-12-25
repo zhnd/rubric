@@ -94,7 +94,11 @@ struct ReaderAnnotationsSidebarTab: View {
                     Button {
                         selectedKindFilter = nil
                     } label: {
-                        Label("全部类型", systemImage: selectedKindFilter == nil ? "checkmark" : "")
+                        if selectedKindFilter == nil {
+                            Label("全部类型", systemImage: "checkmark")
+                        } else {
+                            Text("全部类型")
+                        }
                     }
                     Divider()
                     ForEach(PDFMarkupKind.allCases) { kind in

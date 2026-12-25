@@ -163,16 +163,13 @@ struct LibraryView: View {
             .help("切换网格或列表视图")
 
             Menu {
-                ForEach(LibrarySortOrder.allCases) { order in
-                    Button {
-                        sortOrder = order
-                    } label: {
-                        Label(
-                            order.rawValue,
-                            systemImage: sortOrder == order ? "checkmark" : ""
-                        )
+                Picker("排序方式", selection: $sortOrder) {
+                    ForEach(LibrarySortOrder.allCases) { order in
+                        Text(order.rawValue).tag(order)
                     }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 Label("排序", systemImage: "arrow.up.arrow.down")
             }
