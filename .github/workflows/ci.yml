@@ -95,10 +95,9 @@ jobs:
         if: failure()
         run: |
           if [ -d "$RUNNER_TEMP/RubricTests.xcresult" ]; then
-            xcrun xcresulttool get test-results tests \
+            xcrun xcresulttool get test-results summary \
               --path "$RUNNER_TEMP/RubricTests.xcresult" \
-              --format json \
-              | jq -r '.. | objects | select(.result? == "Failed" and (.name? or .nodeType? == "Failure Message")) | "\(.nodeType // "Node"): \(.name // "")"'
+              | jq '.testFailures'
           fi
 
       - name: Verify Release build

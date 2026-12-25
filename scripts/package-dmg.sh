@@ -82,21 +82,38 @@ DMG_NAME="Rubric_${VERSION}_arm64.dmg"
 DMG_PATH="${OUT_DIR}/${DMG_NAME}"
 rm -f "${DMG_PATH}"
 
-echo "[package-dmg] Creating ${DMG_PATH}..."
 created=0
-for attempt in 1 2 3; do
-  if hdiutil create \
-    -volname "Rubric" \
-    -srcfolder "${STAGE_DIR}" \
-    -ov \
-    -format UDZO \
-    "${DMG_PATH}"; then
-    created=1
-    break
-  fi
-  echo "[package-dmg] hdiutil attempt ${attempt} failed; retrying in 3s..." >&2
-  sleep 3
-done
+if diskutil image create from -h >/dev/null 2>&1; then
+  echo "[package-dmg] Creating ${DMG_PATH} with diskutil image..."
+  for attempt in 1 2 3; do
+    rm -f "${DMG_PATH}"
+    if diskutil image create from \
+      --format UDZO \
+      --volumeName "Rubric" \
+      "${STAGE_DIR}" \
+      "${DMG_PATH}"; then
+      created=1
+      break
+    fi
+    echo "[package-dmg] diskutil attempt ${attempt} failed; retrying in 3s..." >&2
+    sleep 3
+  done
+else
+  echo "[package-dmg] Creating ${DMG_PATH} with hdiutil..."
+  for attempt in 1 2 3; do
+    if hdiutil create \
+      -volname "Rubric" \
+      -srcfolder "${STAGE_DIR}" \
+      -ov \
+      -format UDZO \
+      "${DMG_PATH}"; then
+      created=1
+      break
+    fi
+    echo "[package-dmg] hdiutil attempt ${attempt} failed; retrying in 3s..." >&2
+    sleep 3
+  done
+fi
 
 if [[ "${created}" -ne 1 ]]; then
   echo "[package-dmg] Error: failed to create ${DMG_PATH} after 3 attempts." >&2
