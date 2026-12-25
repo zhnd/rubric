@@ -167,9 +167,7 @@ struct LibraryBookCard: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 22, height: 22)
-                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.94), in: Circle())
-                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(0.08), radius: 3, x: 0, y: 1)
+                    .rubricFloatingGlass(in: Circle())
                     .padding(.trailing, 7)
                     .padding(.bottom, readingProgress > 0 ? 9 : 7)
                     .help("已关联 Agent 对话")
@@ -204,7 +202,7 @@ struct LibraryBookCard: View {
                 .padding(.horizontal, 14)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(.quaternary.opacity(0.45))
     }
 
     @ViewBuilder
@@ -256,7 +254,7 @@ struct LibraryDocumentRow: View {
                         .aspectRatio(contentMode: .fill)
                 } else {
                     ZStack {
-                        Color(nsColor: .controlBackgroundColor)
+                        Rectangle().fill(.quaternary.opacity(0.45))
                         Image(systemName: fileExists ? "doc.text" : "exclamationmark.triangle")
                             .font(.caption)
                             .foregroundStyle(fileExists ? Color.secondary : Color.orange)

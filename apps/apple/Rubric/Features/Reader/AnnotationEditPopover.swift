@@ -43,11 +43,7 @@ struct AnnotationEditPopover: View {
                     .scrollContentBackground(.hidden)
                     .padding(6)
                     .frame(minHeight: 68, maxHeight: 110)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(isNoteFocused ? 0.35 : 0.12), lineWidth: 1)
-                    )
+                    .rubricControlFieldSurface(cornerRadius: 7, isFocused: isNoteFocused)
                     .focused($isNoteFocused)
             }
 
@@ -55,16 +51,7 @@ struct AnnotationEditPopover: View {
         }
         .padding(12)
         .frame(width: 320)
-        .background(
-            Color(nsColor: .windowBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.07), radius: 3, x: 0, y: 1)
-        .shadow(color: .black.opacity(0.16), radius: 18, x: 0, y: 8)
+        .rubricFloatingGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onAppear {
             syncDraftIfNeeded()
         }

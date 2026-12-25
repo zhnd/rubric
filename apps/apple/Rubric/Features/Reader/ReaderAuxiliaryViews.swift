@@ -132,9 +132,7 @@ struct ReaderStatusBannerOverlay: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.orange.opacity(0.4), lineWidth: 1))
-                .shadow(color: .black.opacity(0.14), radius: 10, x: 0, y: 4)
+                .rubricFloatingGlass(in: Capsule(), tint: .orange.opacity(0.22))
             } else if let status = annotationController.statusMessage {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
@@ -145,9 +143,7 @@ struct ReaderStatusBannerOverlay: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
-                .shadow(color: .black.opacity(0.12), radius: 10, x: 0, y: 4)
+                .rubricFloatingGlass(in: Capsule())
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

@@ -505,19 +505,11 @@ struct TranslationPopoverView: View {
         width: CGFloat,
         @ViewBuilder content: () -> Content
     ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content()
             .frame(width: width)
-            .background(
-                Color(nsColor: .windowBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.11), lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.07), radius: 3, x: 0, y: 1)
-            .shadow(color: .black.opacity(0.16), radius: 18, x: 0, y: 8)
+            .clipShape(shape)
+            .rubricFloatingGlass(in: shape)
     }
 
     private func languageBadgeText() -> String? {

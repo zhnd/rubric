@@ -29,16 +29,7 @@ struct PDFSearchOverlayView: View {
             }
         }
         .frame(width: 368)
-        .background(
-            Color(nsColor: .windowBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.07), radius: 3, x: 0, y: 1)
-        .shadow(color: .black.opacity(0.15), radius: 16, x: 0, y: 6)
+        .rubricFloatingGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onExitCommand {
             onDismiss()
         }
@@ -80,17 +71,7 @@ struct PDFSearchOverlayView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        isFocused.wrappedValue ? Color.accentColor.opacity(0.55) : Color.primary.opacity(0.12),
-                        lineWidth: 1
-                    )
-            )
+            .rubricControlFieldSurface(cornerRadius: 8, isFocused: isFocused.wrappedValue)
 
             if hasQuery {
                 if matches.isEmpty {

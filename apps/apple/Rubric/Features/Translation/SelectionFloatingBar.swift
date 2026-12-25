@@ -87,18 +87,9 @@ struct SelectionFloatingBar: View {
                 onAction(.copy)
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(
-            Color(nsColor: .windowBackgroundColor),
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.11), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.07), radius: 3, x: 0, y: 1)
-        .shadow(color: .black.opacity(0.15), radius: 14, x: 0, y: 6)
+        .rubricFloatingGlass(in: Capsule(), interactive: true)
     }
 
     private var dividerLine: some View {
