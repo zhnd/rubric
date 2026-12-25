@@ -65,20 +65,20 @@ Deep reading of academic papers and technical books on macOS shouldn't force a t
 ### Homebrew (Recommended)
 
 ```sh
-brew install --cask --no-quarantine zhnd/tap/rubric
+brew install --cask zhnd/tap/rubric
 ```
 
 To upgrade later:
 
 ```sh
-brew upgrade --cask --no-quarantine zhnd/tap/rubric
+brew upgrade --cask zhnd/tap/rubric
 ```
 
 ### Direct Download
 
 Download `Rubric_<version>_arm64.dmg` from the [latest GitHub Release](https://github.com/zhnd/rubric/releases/latest), open it, and drag `Rubric.app` into `/Applications`.
 
-> **Note:** Rubric is not notarized by Apple yet. If macOS blocks launching the app, remove the quarantine attribute:
+> **Note:** Rubric is not notarized by Apple yet. After installing (via Homebrew or DMG), if macOS blocks launching the app, remove the quarantine attribute:
 >
 > ```sh
 > xattr -dr com.apple.quarantine /Applications/Rubric.app

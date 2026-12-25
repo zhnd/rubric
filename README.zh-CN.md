@@ -65,20 +65,20 @@
 ### Homebrew（推荐）
 
 ```sh
-brew install --cask --no-quarantine zhnd/tap/rubric
+brew install --cask zhnd/tap/rubric
 ```
 
 后续升级：
 
 ```sh
-brew upgrade --cask --no-quarantine zhnd/tap/rubric
+brew upgrade --cask zhnd/tap/rubric
 ```
 
 ### 手动下载
 
 前往 [GitHub Releases 最新版本](https://github.com/zhnd/rubric/releases/latest) 下载 `Rubric_<version>_arm64.dmg`，打开后将 `Rubric.app` 拖入 `/Applications`。
 
-> **提示**：Rubric 目前尚未经过 Apple 公证（Notarization）。如果 macOS 阻止打开，请运行：
+> **提示**：Rubric 目前尚未经过 Apple 公证（Notarization）。通过 Homebrew 或手动下载安装后，如果 macOS 阻止打开，请运行：
 >
 > ```sh
 > xattr -dr com.apple.quarantine /Applications/Rubric.app
