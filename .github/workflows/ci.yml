@@ -1,0 +1,99 @@
+# Verify web packages on Ubuntu and the native macOS app on macOS (arm64).
+# Runs on push/PR to main, via workflow_call from release.yml, and manually.
+
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_call:
+    inputs:
+      ref:
+        description: "Optional git ref or SHA to check out"
+        required: false
+        type: string
+        default: ""
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_call' }}
+
+jobs:
+  web:
+    name: Web (typecheck, lint, build, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check @rubric/bridge-schema
+        run: |
+          pnpm --filter @rubric/bridge-schema typecheck
+          pnpm --filter @rubric/bridge-schema build
+          node --test "packages/bridge-schema/test/*.test.ts"
+
+      - name: Check agent-web
+        run: |
+          pnpm --filter agent-web typecheck
+          pnpm --filter agent-web lint
+          pnpm --filter agent-web build
+          node --test "apps/agent-web/src/**/*.test.ts"
+
+  apple:
+    name: macOS (tests, Release build)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Print macOS & Xcode toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Sync web bundle
+        run: ./scripts/sync-web-bundle.sh
+
+      - name: Run macOS unit tests
+        run: |
+          xcodebuild \
+            -project apps/apple/Rubric.xcodeproj \
+            -scheme Rubric \
+            -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            test
+
+      - name: Verify Release build
+        run: |
+          xcodebuild \
+            -project apps/apple/Rubric.xcodeproj \
+            -scheme Rubric \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            build
