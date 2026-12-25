@@ -245,7 +245,7 @@ enum PDFDisplayLayout: String, CaseIterable, Identifiable, Codable, Sendable {
         switch self {
         case .singlePage: return "doc"
         case .singlePageContinuous: return "doc.text"
-        case .twoUpContinuous: return "book.open"
+        case .twoUpContinuous: return "book"
         }
     }
 

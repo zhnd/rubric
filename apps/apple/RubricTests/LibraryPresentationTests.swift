@@ -142,6 +142,23 @@ final class LibraryPresentationTests: XCTestCase {
         }
     }
 
+    func testAllModelSFSymbolNamesExistInSystemSymbolSet() {
+        let symbols: [(String, String)] =
+            PDFMarkupKind.allCases.map { ("PDFMarkupKind.\($0.rawValue)", $0.systemImage) } +
+            PDFDisplayLayout.allCases.map { ("PDFDisplayLayout.\($0.rawValue)", $0.systemImage) } +
+            PDFPaperTheme.allCases.map { ("PDFPaperTheme.\($0.rawValue)", $0.systemImage) } +
+            LibraryFilter.allCases.map { ("LibraryFilter.\($0.rawValue)", $0.systemImage) } +
+            LibraryViewMode.allCases.map { ("LibraryViewMode.\($0.rawValue)", $0.systemImage) }
+
+        for (label, symbolName) in symbols {
+            XCTAssertFalse(symbolName.isEmpty, "\(label) must not return an empty SF Symbol name")
+            XCTAssertNotNil(
+                NSImage(systemSymbolName: symbolName, accessibilityDescription: nil),
+                "\(label) returned invalid SF Symbol name '\(symbolName)'"
+            )
+        }
+    }
+
     private func makeSamplePDF(at url: URL) throws {
         var mediaBox = CGRect(x: 0, y: 0, width: 595, height: 842)
         guard let consumer = CGDataConsumer(url: url as CFURL),

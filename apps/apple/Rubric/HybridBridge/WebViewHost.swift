@@ -465,11 +465,18 @@ struct WebViewHost: NSViewRepresentable {
 
     #if DEBUG
     private nonisolated static func probeRubricDevServer(at url: URL) async -> Bool {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 0.45
+        config.timeoutIntervalForResource = 0.45
+        config.connectionProxyDictionary = [:]
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
         var request = URLRequest(url: url)
         request.timeoutInterval = 0.45
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse,
                   (200...299).contains(http.statusCode),
                   let html = String(data: data, encoding: .utf8) else {
