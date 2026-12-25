@@ -1,0 +1,9 @@
+{
+  "name": "rubric-monorepo",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "typecheck": "pnpm -r --if-present typecheck",
+    "build": "pnpm -r --if-present build"
+  }
+}

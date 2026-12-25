@@ -1,0 +1,16 @@
+# Dependencies & build outputs
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# Xcode / macOS
+DerivedData/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+
+# Synced Next.js static export inside macOS app resources (keep directory tracked)
+apps/apple/RubricResources/web-bundle/*
+!apps/apple/RubricResources/web-bundle/.gitkeep

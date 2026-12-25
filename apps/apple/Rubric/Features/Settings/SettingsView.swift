@@ -1,0 +1,77 @@
+import AppKit
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var settings: RubricSettingsStore
+
+    private var isAgyBinaryExecutable: Bool {
+        let trimmed = settings.agyBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return FileManager.default.isExecutableFile(atPath: trimmed)
+    }
+
+    var body: some View {
+        Form {
+            Section("本地 agy CLI") {
+                HStack(spacing: 8) {
+                    TextField("agy 可执行文件路径", text: $settings.agyBinaryPath)
+                        .textFieldStyle(.roundedBorder)
+
+                    Button("浏览…") {
+                        browseForAgyBinary()
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(isAgyBinaryExecutable ? Color.green : Color.orange)
+                        .frame(width: 8, height: 8)
+                    Text(isAgyBinaryExecutable ? "已检测到可执行文件" : "未检测到可执行文件，请检查路径")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                TextField("模型覆盖（可选，留空使用 agy 默认）", text: $settings.agyModel)
+                    .textFieldStyle(.roundedBorder)
+
+                Picker("推理强度（Effort）", selection: $settings.agyEffort) {
+                    Text("默认").tag("")
+                    Text("Low").tag("low")
+                    Text("Medium").tag("medium")
+                    Text("High").tag("high")
+                }
+
+                Toggle("禁用共享守护进程（--no-server）", isOn: $settings.useNoServer)
+                Text("默认不传 --no-server，以允许复用本机常驻 agy server 降低首字延迟。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("系统翻译") {
+                Picker("默认目标语言", selection: $settings.targetLanguageIdentifier) {
+                    Text("简体中文 (zh-Hans)").tag("zh-Hans")
+                    Text("繁體中文 (zh-Hant)").tag("zh-Hant")
+                    Text("English (en)").tag("en")
+                    Text("日本語 (ja)").tag("ja")
+                    Text("한국어 (ko)").tag("ko")
+                    Text("Français (fr)").tag("fr")
+                    Text("Deutsch (de)").tag("de")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 500, height: 340)
+    }
+
+    private func browseForAgyBinary() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.title = "选择 agy 可执行文件"
+        if panel.runModal() == .OK, let url = panel.url {
+            settings.agyBinaryPath = url.path
+        }
+    }
+}
