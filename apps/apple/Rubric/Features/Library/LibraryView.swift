@@ -7,8 +7,9 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "LibraryView")
 
+    let onOpenDocument: (UUID) -> Void
+
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
     @Query(sort: \DocumentRecord.lastOpenedAt, order: .reverse) private var documents: [DocumentRecord]
 
@@ -341,7 +342,7 @@ struct LibraryView: View {
         } catch {
             Self.logger.error("Failed updating lastOpenedAt: \(error.localizedDescription, privacy: .public)")
         }
-        openWindow(id: "reader", value: doc.id)
+        onOpenDocument(doc.id)
     }
 
     private func revealInFinder(_ doc: DocumentRecord) {

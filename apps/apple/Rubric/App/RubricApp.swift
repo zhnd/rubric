@@ -23,16 +23,8 @@ struct RubricApp: App {
     }()
 
     var body: some Scene {
-        WindowGroup("Rubric 文库") {
-            LibraryView()
-                .frame(minWidth: 760, minHeight: 500)
-        }
-        .defaultSize(width: 980, height: 640)
-        .modelContainer(sharedModelContainer)
-
-        WindowGroup("阅读器", id: "reader", for: UUID.self) { $documentID in
-            ReaderWorkspaceView(documentID: documentID)
-                .frame(minWidth: 920, minHeight: 620)
+        WindowGroup("Rubric") {
+            RootWorkspaceView()
         }
         .defaultSize(width: 1180, height: 780)
         .modelContainer(sharedModelContainer)
@@ -84,6 +76,14 @@ struct RubricApp: App {
             }
 
             CommandGroup(after: .toolbar) {
+                Button("返回文库") {
+                    readerCommands?.returnToLibrary()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(readerCommands == nil)
+
+                Divider()
+
                 Button("单页") {
                     readerCommands?.setDisplayLayout(.singlePage)
                 }

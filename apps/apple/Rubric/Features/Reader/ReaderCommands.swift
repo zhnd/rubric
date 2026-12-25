@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ReaderCommandActions: Sendable {
+    let returnToLibrary: @MainActor () -> Void
     let toggleSearch: @MainActor () -> Void
     let findNext: @MainActor () -> Void
     let findPrevious: @MainActor () -> Void

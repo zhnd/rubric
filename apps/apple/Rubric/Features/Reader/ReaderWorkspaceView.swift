@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 struct ReaderWorkspaceView: View {
     let documentID: UUID?
+    var onReturnToLibrary: (() -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
@@ -125,6 +126,12 @@ struct ReaderWorkspaceView: View {
                         selectedSidebarTab: sidebarTab,
                         isCurrentPageBookmarked: isCurrentPageBookmarked,
                         isSearchPresented: searchController.isPresented,
+                        onReturnToLibrary: onReturnToLibrary.map { callback in
+                            {
+                                coordinator.teardown()
+                                callback()
+                            }
+                        },
                         onHideSidebar: {
                             withAnimation { columnVisibility = .detailOnly }
                         },
@@ -389,6 +396,11 @@ struct ReaderWorkspaceView: View {
 
     private func makeReaderCommands() -> ReaderCommandActions {
         ReaderCommandActions(
+            returnToLibrary: {
+                guard let onReturnToLibrary else { return }
+                coordinator.teardown()
+                onReturnToLibrary()
+            },
             toggleSearch: { presentAndFocusSearchBar() },
             findNext: { searchController.step(delta: 1) },
             findPrevious: { searchController.step(delta: -1) },

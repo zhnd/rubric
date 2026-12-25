@@ -28,7 +28,7 @@ Apple 在 WWDC 2025（macOS 26）引入了原生 SwiftUI `WebView` / `@Observabl
 ### 2.2 Apple HIG 与 macOS 桌面级设计规范
 - **三段式自适应布局**：`NavigationSplitView`（左侧文库/目录大纲/缩略图）+ 中间 Edge-to-Edge `PDFView` 阅读画布 + 右侧 `.inspector(isPresented:)`（Agent 对话 WebView）。在 macOS 26 上自动继承系统 **Liquid Glass** 悬浮材质。
 - **内容与控制层分离**：绝不对 PDF 纸张画布叠加毛玻璃或重背景装饰，所有系统材质仅用于工具栏、侧栏、检查器和悬浮操作条。
-- **原生多窗口与快捷键**：使用 `WindowGroup(id: "reader", for: DocumentRecord.ID.self)` 替代 `DocumentGroup`，天然支持 SwiftData 统一文库管理与 macOS 原生多窗口/窗口标签页（Window Tabbing）对比阅读多篇论文；内置 `⌘F`、`⌘+`/`⌘-`、`⌃⌘S`、`⌥⌘I`、`⌘T` 等系统级快捷键。
+- **单窗口专注阅读与快捷键**：主场景使用单 `WindowGroup("Rubric")` + `RootWorkspaceView` 在同一窗口内无缝切换「文库 ↔ 阅读器」，顶部导航栏提供「返回文库」（`⌘L`），切换前自动刷盘批注并清理 `agy` 进程；内置 `⌘F`、`⌘+`/`⌘-`、`⌃⌘S`、`⌥⌘I`、`⌘T`、`⌘L` 等系统级快捷键（用户仍可通过 `⌘N` 按需新建独立窗口）。
 - **无打断微交互**：选中 PDF 文本后在选区附近弹出轻量悬浮胶囊（`[ 查词 ] [ 翻译 ] [ 问 Agent ] [ 高亮 ] [ 复制 ]`），避免模态弹窗打断阅读流。
 
 ### 2.3 本地直接调用 `agy` 与 App Sandbox 约束
@@ -255,7 +255,7 @@ rubric/
 │   ├── apple/                          # macOS 原生 SwiftUI + AppKit 工程 (macOS 15+)
 │   │   ├── Rubric.xcodeproj/           # Xcode 16+ (objectVersion=77, PBXFileSystemSynchronizedRootGroup)
 │   │   ├── Rubric/
-│   │   │   ├── App/                    # RubricApp 入口、WindowGroup、MenuBar Commands
+│   │   │   ├── App/                    # RubricApp 入口、RootWorkspaceView、RubricDesignSurfaces、MenuBar Commands
 │   │   │   ├── Features/
 │   │   │   │   ├── Library/            # LibraryModels, DocumentImporter, LibraryView
 │   │   │   │   ├── Reader/             # ReaderWorkspaceView, ReaderWindowCoordinator, ReaderDocumentSessionLoader, ReaderSearchController, ReaderToolbarContent, ReaderCommands, ReaderAuxiliaryViews, ReaderExportAndBookmarkServices, ReaderSidebarView, ReaderAnnotationsSidebarTab, PDFSearchOverlayView, AnnotationEditPopover, GoToPageSheet

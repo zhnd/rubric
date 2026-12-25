@@ -75,6 +75,7 @@ struct ReaderToolbarContent: ToolbarContent {
     let isCurrentPageBookmarked: Bool
     let isSearchPresented: Bool
 
+    let onReturnToLibrary: (() -> Void)?
     let onHideSidebar: () -> Void
     let onSelectSidebarTab: (ReaderSidebarTab) -> Void
     let onToggleBookmark: () -> Void
@@ -90,16 +91,25 @@ struct ReaderToolbarContent: ToolbarContent {
     let onExportAnnotatedPDF: () -> Void
 
     var body: some ToolbarContent {
-        if isSidebarHidden {
-            ToolbarItem(placement: .navigation) {
-                ReaderSidebarViewMenu(
-                    isSidebarHidden: true,
-                    selectedTab: selectedSidebarTab,
-                    displayLayout: navigator.displayLayout,
-                    onHideSidebar: onHideSidebar,
-                    onSelectSidebarTab: onSelectSidebarTab,
-                    onSelectDisplayLayout: onSelectDisplayLayout
-                )
+        if onReturnToLibrary != nil || isSidebarHidden {
+            ToolbarItemGroup(placement: .navigation) {
+                if let onReturnToLibrary {
+                    Button(action: onReturnToLibrary) {
+                        Label("返回文库", systemImage: "chevron.backward")
+                    }
+                    .help("返回文库 (⌘L)")
+                }
+
+                if isSidebarHidden {
+                    ReaderSidebarViewMenu(
+                        isSidebarHidden: true,
+                        selectedTab: selectedSidebarTab,
+                        displayLayout: navigator.displayLayout,
+                        onHideSidebar: onHideSidebar,
+                        onSelectSidebarTab: onSelectSidebarTab,
+                        onSelectDisplayLayout: onSelectDisplayLayout
+                    )
+                }
             }
         }
 
