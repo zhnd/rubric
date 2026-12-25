@@ -250,7 +250,7 @@ rubric/
 ├── docs/
 │   ├── architecture/
 │   │   └── overview.md                 # 本文档：整体架构设计
-│   └── adr/                            # 后续重大技术决策记录
+│   └── adr/                            # 重大架构决策记录 (0001 混合桥接, 0002 本地 agy, 0003 协议缝隙与状态机)
 ├── apps/
 │   ├── apple/                          # macOS 原生 SwiftUI + AppKit 工程 (macOS 15+)
 │   │   ├── Rubric.xcodeproj/           # Xcode 16+ (objectVersion=77, PBXFileSystemSynchronizedRootGroup)
@@ -258,17 +258,17 @@ rubric/
 │   │   │   ├── App/                    # RubricApp 入口、WindowGroup、MenuBar Commands
 │   │   │   ├── Features/
 │   │   │   │   ├── Library/            # LibraryModels, DocumentImporter, LibraryView
-│   │   │   │   ├── Reader/             # ReaderWorkspaceView, ReaderWindowCoordinator, ReaderToolbarContent, ReaderCommands, ReaderAuxiliaryViews, ReaderExportAndBookmarkServices, ReaderSidebarView, ReaderAnnotationsSidebarTab, PDFSearchOverlayView, AnnotationEditPopover, GoToPageSheet
+│   │   │   │   ├── Reader/             # ReaderWorkspaceView, ReaderWindowCoordinator, ReaderDocumentSessionLoader, ReaderSearchController, ReaderToolbarContent, ReaderCommands, ReaderAuxiliaryViews, ReaderExportAndBookmarkServices, ReaderSidebarView, ReaderAnnotationsSidebarTab, PDFSearchOverlayView, AnnotationEditPopover, GoToPageSheet
 │   │   │   │   ├── PDFEngine/          # RubricPDFView, RubricNSView(+ContextMenu), PDFNavigator(+TextAndOutline), PDFInteractionModels, PDFAnnotationModels/Engine/Controller(+MarkupResolution/+Persistence), PDFLineIntervalGeometry, PDFAtomicWriter, ReadingHistoryStack, AcademicTextCleaner, CoordinateMapper
-│   │   │   │   ├── Translation/        # TranslationCoordinator, DictionaryLookupService, Popover/Bar
+│   │   │   │   ├── Translation/        # TranslationCoordinator (+TranslationCacheStoring), DictionaryLookupService (+DictionaryLookupServing), Popover/Bar
 │   │   │   │   └── Settings/           # SettingsView (agy 路径/模型/Effort/--no-server、翻译语种)
-│   │   │   ├── HybridBridge/           # WebViewHost, LocalSchemeHandler, BridgeModels, AgyNDJSONParser, AgyProcessExecutor, A2ALocalAgyAdapter(+Execution/+ProtocolHelpers)
+│   │   │   ├── HybridBridge/           # WebViewHost (+PDFBridgeServing/+A2ABridgeRouting), LocalSchemeHandler, BridgeModels, AgyNDJSONParser, AgyProcessExecutor, A2ALocalAgyAdapter(+Execution/+ProtocolHelpers)
 │   │   │   ├── Rubric.entitlements     # Non-Sandboxed (app-sandbox = false)
 │   │   │   ├── Info-Debug.plist        # Debug ATS NSAllowsLocalNetworking
 │   │   │   └── Info-Release.plist
 │   │   ├── RubricResources/
 │   │   │   └── web-bundle/             # sync-web-bundle.sh 同步目标 (作为 folder 引用打包进 App Resources)
-│   │   └── RubricTests/                # XCTest 单元测试（AcademicTextCleaner, CoordinateMapper, A2A/NDJSON, 合成双栏 PDF）
+│   │   └── RubricTests/                # XCTest 单元测试（AcademicTextCleaner, CoordinateMapper, A2A/NDJSON, 合成双栏 PDF, WebBridgeController RPC, TranslationCoordinator, ReaderSearchController, ReaderDocumentSessionLoader, RubricSettingsStore）
 │   └── agent-web/                      # Next.js CLI + shadcn/ui 前端工程
 │       ├── next.config.ts              # 生产态 output: 'export' + unoptimized images
 │       ├── components.json             # shadcn/ui 配置
@@ -276,9 +276,9 @@ rubric/
 │           ├── app/                    # App Router 入口
 │           ├── components/
 │           │   ├── ui/                 # shadcn/ui CLI 托管原语（只读，禁止手改）
-│           │   └── chat/               # ChatWorkbench, AgentHeader, QuoteContextChip, MarkdownMessage 等
+│           │   └── chat/               # ChatWorkbench, chat-reducer, use-bridge-session, use-agent-chat, AgentHeader, QuoteContextChip, MarkdownMessage 等
 │           └── lib/
-│               ├── bridge/             # Typed RubricBridge + 浏览器独立调试 Mock
+│               ├── bridge/             # Facade (rubric-bridge) + types, event-bus, webkit-bridge, mock-bridge
 │               └── a2a/                # @a2a-js/sdk@1.3.0 ClientFactory + createBridgeFetch Adapter
 ├── packages/
 │   └── bridge-schema/                  # @rubric/bridge-schema 跨端契约与运行时校验单一事实源
