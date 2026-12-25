@@ -1,68 +1,81 @@
-import AppKit
+import Foundation
 import OSLog
 import SwiftData
+import SwiftUI
 import UniformTypeIdentifiers
+
+struct RubricExportDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText, .pdf] }
+
+    let data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+struct ReaderExportRequest {
+    let document: RubricExportDocument
+    let contentType: UTType
+    let defaultFilename: String
+    let successStatusMessage: String
+}
 
 @MainActor
 enum ReaderExportService {
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "ReaderExportService")
 
-    static func exportMarkdownNotes(
+    static func makeMarkdownExportRequest(
         record: DocumentRecord,
         annotationController: PDFAnnotationController
-    ) {
+    ) -> ReaderExportRequest {
         let markdown = ReadingNotesMarkdownExporter.export(
             title: record.title,
             author: record.author,
             items: annotationController.items
         )
-
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [UTType.plainText, UTType(filenameExtension: "md") ?? .plainText]
-        panel.nameFieldStringValue = "\(sanitizedFilename(record.title))-notes.md"
-        panel.title = "导出 Markdown 读书笔记"
-
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try Data(markdown.utf8).write(to: url, options: [.atomic])
-            annotationController.showTemporaryStatus("已导出 Markdown 读书笔记")
-        } catch {
-            logger.error("Markdown export failed: \(error.localizedDescription, privacy: .public)")
-            annotationController.lastSaveError = "导出 Markdown 失败：\(error.localizedDescription)"
-        }
+        let markdownType = UTType(filenameExtension: "md") ?? .plainText
+        return ReaderExportRequest(
+            document: RubricExportDocument(data: Data(markdown.utf8)),
+            contentType: markdownType,
+            defaultFilename: "\(sanitizedFilename(record.title))-notes.md",
+            successStatusMessage: "已导出 Markdown 读书笔记"
+        )
     }
 
-    static func exportAnnotatedPDF(
+    static func makeAnnotatedPDFExportRequest(
         record: DocumentRecord,
         annotationController: PDFAnnotationController
-    ) {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "\(sanitizedFilename(record.title))-annotated.pdf"
-        panel.title = "导出带批注 PDF 副本"
-
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    ) -> Result<ReaderExportRequest, Error> {
         do {
-            try annotationController.exportAnnotatedPDF(to: url)
+            let data = try annotationController.makeAnnotatedPDFExportData()
+            return .success(
+                ReaderExportRequest(
+                    document: RubricExportDocument(data: data),
+                    contentType: .pdf,
+                    defaultFilename: "\(sanitizedFilename(record.title))-annotated.pdf",
+                    successStatusMessage: "已导出带批注 PDF 副本"
+                )
+            )
         } catch {
-            logger.error("Annotated PDF export failed: \(error.localizedDescription, privacy: .public)")
-            annotationController.lastSaveError = "导出 PDF 副本失败：\(error.localizedDescription)"
+            logger.error("Annotated PDF preparation failed: \(error.localizedDescription, privacy: .public)")
+            return .failure(error)
         }
     }
 
     static func relocateMissingDocument(
         record: DocumentRecord,
+        to url: URL,
         modelContext: ModelContext
     ) -> Result<Bool, Error> {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.title = "重新定位「\(record.title)」"
-
-        guard panel.runModal() == .OK, let url = panel.url else {
-            return .success(false)
-        }
         do {
             _ = try DocumentImporter.relocateDocument(record, to: url, modelContext: modelContext)
             return .success(true)

@@ -1,4 +1,4 @@
-import AppKit
+import CoreGraphics
 import SwiftUI
 
 /// Preview.app-identical `[ sidebar.left ⌄ ]` view & sidebar dropdown menu.
@@ -70,7 +70,6 @@ struct ReaderSidebarViewMenu: View {
 struct ReaderToolbarContent: ToolbarContent {
     let navigator: PDFNavigator
     let annotationController: PDFAnnotationController
-    let colorScheme: ColorScheme
     let isSidebarHidden: Bool
     let selectedSidebarTab: ReaderSidebarTab
     let isCurrentPageBookmarked: Bool
@@ -162,15 +161,10 @@ struct ReaderToolbarContent: ToolbarContent {
         }
     }
 
-    /// Preview.app-identical Highlight split button with rasterized non-template colored circles in dropdown.
+    /// Preview.app-identical Highlight split button with vector SF Symbol toolbar icon
+    /// and CGImage-backed non-template colored circles in dropdown (zero AppKit dependency).
     private var previewStyleMarkupControl: some View {
         let tool = navigator.markupTool
-        let iconImage = ReaderToolbarIconRenderer.makeMarkupToolbarIcon(
-            kind: tool.kind,
-            color: tool.color,
-            isContinuousActive: tool.continuousEnabled,
-            isDarkMode: colorScheme == .dark
-        )
         return Menu {
             ForEach(PDFMarkupColor.allCases) { color in
                 Button {
@@ -179,8 +173,7 @@ struct ReaderToolbarContent: ToolbarContent {
                     Label {
                         Text(color.label)
                     } icon: {
-                        Image(nsImage: ReaderToolbarIconRenderer.makeMenuColorCircleImage(color: color))
-                            .renderingMode(.original)
+                        ReaderToolbarIconRenderer.menuColorCircleIcon(for: color)
                     }
                     .labelStyle(.titleAndIcon)
                 }
@@ -202,14 +195,12 @@ struct ReaderToolbarContent: ToolbarContent {
                     .labelStyle(.titleAndIcon)
             }
         } label: {
-            Label {
-                Text("\(tool.color.label)\(tool.kind.label)")
-            } icon: {
-                Image(nsImage: iconImage)
-            }
+            Label("\(tool.color.label)\(tool.kind.label)", systemImage: tool.kind.systemImage)
+                .foregroundStyle(tool.continuousEnabled ? Color.accentColor : tool.color.swiftUIColor)
         } primaryAction: {
             onMarkupPrimaryClick()
         }
+        .tint(tool.continuousEnabled ? Color.accentColor : nil)
         .accessibilityLabel("\(tool.color.label)\(tool.kind.label)\(tool.continuousEnabled ? "（连续模式已开启）" : "")")
         .help(tool.continuousEnabled
             ? "连续标记已开启（\(tool.color.label)\(tool.kind.label)），点击关闭或按 Esc 退出"
@@ -291,8 +282,19 @@ struct ReaderToolbarContent: ToolbarContent {
 }
 
 enum ReaderToolbarIconRenderer {
-    /// Renders a retina CGImage-backed 14×14 solid colored circle (`isTemplate = false`) so macOS SwiftUI Menu preserves full color.
-    static func makeMenuColorCircleImage(color: PDFMarkupColor) -> NSImage {
+    /// Renders a retina CGImage-backed 14×14 solid colored circle so macOS SwiftUI Menu preserves full color without AppKit.
+    @ViewBuilder
+    static func menuColorCircleIcon(for color: PDFMarkupColor) -> some View {
+        if let cgImage = makeMenuColorCircleCGImage(color: color) {
+            Image(decorative: cgImage, scale: 2.0)
+                .renderingMode(.original)
+        } else {
+            Image(systemName: "circle.fill")
+                .foregroundStyle(color.swiftUIColor)
+        }
+    }
+
+    private static func makeMenuColorCircleCGImage(color: PDFMarkupColor) -> CGImage? {
         let pointSize: CGFloat = 14
         let scale: CGFloat = 2
         let pixelSize = Int(pointSize * scale)
@@ -307,7 +309,7 @@ enum ReaderToolbarIconRenderer {
         }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        if let ctx = CGContext(
+        guard let ctx = CGContext(
             data: nil,
             width: pixelSize,
             height: pixelSize,
@@ -315,73 +317,17 @@ enum ReaderToolbarIconRenderer {
             bytesPerRow: 0,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) {
-            ctx.scaleBy(x: scale, y: scale)
-            let circleRect = CGRect(x: 1.0, y: 1.0, width: pointSize - 2.0, height: pointSize - 2.0)
-            ctx.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1.0)
-            ctx.fillEllipse(in: circleRect)
-            ctx.setStrokeColor(red: 0, green: 0, blue: 0, alpha: 0.16)
-            ctx.setLineWidth(0.65)
-            ctx.strokeEllipse(in: circleRect.insetBy(dx: 0.325, dy: 0.325))
-
-            if let cgImage = ctx.makeImage() {
-                let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
-                nsImage.isTemplate = false
-                return nsImage
-            }
+        ) else {
+            return nil
         }
 
-        let fallback = NSImage(size: NSSize(width: pointSize, height: pointSize))
-        fallback.isTemplate = false
-        return fallback
-    }
-
-    static func makeMarkupToolbarIcon(
-        kind: PDFMarkupKind,
-        color: PDFMarkupColor,
-        isContinuousActive: Bool,
-        isDarkMode: Bool
-    ) -> NSImage {
-        let size = NSSize(width: 22, height: 18)
-        let image = NSImage(size: size, flipped: false) { rect in
-            if isContinuousActive {
-                let bgPath = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
-                NSColor.controlAccentColor.withAlphaComponent(isDarkMode ? 0.34 : 0.18).setFill()
-                bgPath.fill()
-            }
-
-            let symbolTint: NSColor
-            if isContinuousActive {
-                symbolTint = NSColor.controlAccentColor
-            } else {
-                symbolTint = isDarkMode
-                    ? NSColor.white.withAlphaComponent(0.88)
-                    : NSColor.black.withAlphaComponent(0.84)
-            }
-
-            let config = NSImage.SymbolConfiguration(pointSize: 13.0, weight: .regular)
-                .applying(NSImage.SymbolConfiguration(paletteColors: [symbolTint]))
-            if let symbol = NSImage(systemSymbolName: kind.systemImage, accessibilityDescription: nil)?
-                .withSymbolConfiguration(config) {
-                let symSize = symbol.size
-                let drawRect = NSRect(
-                    x: (rect.width - symSize.width) * 0.5,
-                    y: rect.maxY - symSize.height - 1.5,
-                    width: symSize.width,
-                    height: symSize.height
-                )
-                symbol.draw(in: drawRect)
-            }
-
-            // Sleek active-color indicator bar at the bottom of the glyph.
-            let barRect = NSRect(x: 4.5, y: 1.2, width: rect.width - 9.0, height: 2.2)
-            let barPath = NSBezierPath(roundedRect: barRect, xRadius: 1.1, yRadius: 1.1)
-            color.nsColor(for: .underline).setFill()
-            barPath.fill()
-
-            return true
-        }
-        image.isTemplate = false
-        return image
+        ctx.scaleBy(x: scale, y: scale)
+        let circleRect = CGRect(x: 1.0, y: 1.0, width: pointSize - 2.0, height: pointSize - 2.0)
+        ctx.setFillColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1.0)
+        ctx.fillEllipse(in: circleRect)
+        ctx.setStrokeColor(red: 0, green: 0, blue: 0, alpha: 0.16)
+        ctx.setLineWidth(0.65)
+        ctx.strokeEllipse(in: circleRect.insetBy(dx: 0.325, dy: 0.325))
+        return ctx.makeImage()
     }
 }

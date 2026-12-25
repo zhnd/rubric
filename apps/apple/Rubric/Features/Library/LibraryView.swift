@@ -18,6 +18,8 @@ struct LibraryView: View {
     @State private var searchQuery: String = ""
     @State private var importErrorMessage: String?
     @State private var isDropTargeted = false
+    @State private var isImportPickerPresented = false
+    @State private var relocatingDocument: DocumentRecord?
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 164, maximum: 194), spacing: 26, alignment: .top)
@@ -46,7 +48,7 @@ struct LibraryView: View {
 
     private var canvasBackground: Color {
         colorScheme == .dark
-            ? Color(nsColor: .underPageBackgroundColor)
+            ? Color(white: 0.11)
             : Color(red: 0.968, green: 0.968, blue: 0.974)
     }
 
@@ -81,9 +83,7 @@ struct LibraryView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.12), radius: 10, x: 0, y: 4)
+                .rubricFloatingGlass(in: Capsule(), tint: .orange.opacity(0.22))
                 .padding(.bottom, 16)
             }
         }
@@ -94,6 +94,36 @@ struct LibraryView: View {
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
+        }
+        .fileImporter(
+            isPresented: $isImportPickerPresented,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                importURLs(urls)
+            case .failure(let error):
+                importErrorMessage = error.localizedDescription
+            }
+        }
+        .fileImporter(
+            isPresented: Binding(
+                get: { relocatingDocument != nil },
+                set: { if !$0 { relocatingDocument = nil } }
+            ),
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            guard let doc = relocatingDocument else { return }
+            relocatingDocument = nil
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                completeRelocateDocument(doc, to: url)
+            case .failure(let error):
+                importErrorMessage = error.localizedDescription
+            }
         }
         .task {
             openUITestPDFIfConfigured()
@@ -325,24 +355,14 @@ struct LibraryView: View {
     }
 
     private func presentImportPanel() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.title = "导入 PDF 文档"
-
-        guard panel.runModal() == .OK else { return }
-        importURLs(panel.urls)
+        isImportPickerPresented = true
     }
 
     private func relocateDocument(_ doc: DocumentRecord) {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.title = "重新定位「\(doc.title)」"
+        relocatingDocument = doc
+    }
 
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+    private func completeRelocateDocument(_ doc: DocumentRecord, to url: URL) {
         do {
             let oldKey = "\(doc.id.uuidString)-\(doc.fileHash)"
             _ = try DocumentImporter.relocateDocument(doc, to: url, modelContext: modelContext)

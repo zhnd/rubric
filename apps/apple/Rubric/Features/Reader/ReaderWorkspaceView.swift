@@ -3,12 +3,14 @@ import PDFKit
 import SwiftData
 import SwiftUI
 import Translation
+import UniformTypeIdentifiers
 
 struct ReaderWorkspaceView: View {
     let documentID: UUID?
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.undoManager) private var undoManager
 
     @State private var coordinator = ReaderWindowCoordinator()
     @State private var documentRecord: DocumentRecord?
@@ -21,6 +23,8 @@ struct ReaderWorkspaceView: View {
     @State private var sidebarTab: ReaderSidebarTab = .thumbnails
     @State private var isInspectorPresented: Bool = false
     @State private var isGoToPagePresented: Bool = false
+    @State private var activeExportRequest: ReaderExportRequest?
+    @State private var isRelocatePickerPresented: Bool = false
     @FocusState private var isSearchFieldFocused: Bool
     @State private var loadedDocumentID: UUID?
 
@@ -117,7 +121,6 @@ struct ReaderWorkspaceView: View {
                     ReaderToolbarContent(
                         navigator: coordinator.navigator,
                         annotationController: annotationController,
-                        colorScheme: colorScheme,
                         isSidebarHidden: columnVisibility == .detailOnly,
                         selectedSidebarTab: sidebarTab,
                         isCurrentPageBookmarked: isCurrentPageBookmarked,
@@ -172,10 +175,6 @@ struct ReaderWorkspaceView: View {
             WindowLifecycleObserver(
                 onWindowAttached: { window in
                     window.titlebarSeparatorStyle = .none
-                    if let windowUndo = window.undoManager {
-                        annotationController.updateUndoManager(windowUndo)
-                        coordinator.navigator.pdfView?.customUndoManager = windowUndo
-                    }
                 },
                 onWillCloseOrTerminate: {
                     annotationController.flushPendingSaveSync()
@@ -183,6 +182,55 @@ struct ReaderWorkspaceView: View {
             )
             .frame(width: 0, height: 0)
         )
+        .onAppear {
+            syncUndoManager(undoManager)
+        }
+        .onChange(of: undoManager) { _, newUndoManager in
+            syncUndoManager(newUndoManager)
+        }
+        .fileExporter(
+            isPresented: Binding(
+                get: { activeExportRequest != nil },
+                set: { if !$0 { activeExportRequest = nil } }
+            ),
+            document: activeExportRequest?.document,
+            contentType: activeExportRequest?.contentType ?? .plainText,
+            defaultFilename: activeExportRequest?.defaultFilename ?? "rubric-export"
+        ) { result in
+            let successMessage = activeExportRequest?.successStatusMessage
+            activeExportRequest = nil
+            switch result {
+            case .success:
+                if let successMessage {
+                    annotationController.showTemporaryStatus(successMessage)
+                }
+            case .failure(let error):
+                annotationController.lastSaveError = "导出失败：\(error.localizedDescription)"
+            }
+        }
+        .fileImporter(
+            isPresented: $isRelocatePickerPresented,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            guard let record = documentRecord else { return }
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                switch ReaderExportService.relocateMissingDocument(record: record, to: url, modelContext: modelContext) {
+                case .success(let relocated) where relocated:
+                    missingFilePath = nil
+                    loadedDocumentID = nil
+                    Task { await loadDocumentIfNeeded() }
+                case .success:
+                    break
+                case .failure(let error):
+                    loadErrorMessage = error.localizedDescription
+                }
+            case .failure(let error):
+                loadErrorMessage = error.localizedDescription
+            }
+        }
         .sheet(isPresented: $isGoToPagePresented) {
             GoToPageSheet(
                 currentPage: coordinator.navigator.currentPage,
@@ -496,28 +544,36 @@ struct ReaderWorkspaceView: View {
         }
     }
 
+    private func syncUndoManager(_ manager: UndoManager?) {
+        guard let manager else { return }
+        annotationController.updateUndoManager(manager)
+        coordinator.navigator.pdfView?.customUndoManager = manager
+    }
+
     private func exportMarkdownNotes() {
         guard let record = documentRecord else { return }
-        ReaderExportService.exportMarkdownNotes(record: record, annotationController: annotationController)
+        activeExportRequest = ReaderExportService.makeMarkdownExportRequest(
+            record: record,
+            annotationController: annotationController
+        )
     }
 
     private func exportAnnotatedPDF() {
         guard let record = documentRecord else { return }
-        ReaderExportService.exportAnnotatedPDF(record: record, annotationController: annotationController)
+        switch ReaderExportService.makeAnnotatedPDFExportRequest(
+            record: record,
+            annotationController: annotationController
+        ) {
+        case .success(let request):
+            activeExportRequest = request
+        case .failure(let error):
+            annotationController.lastSaveError = "导出 PDF 副本失败：\(error.localizedDescription)"
+        }
     }
 
     private func relocateMissingDocument() {
-        guard let record = documentRecord else { return }
-        switch ReaderExportService.relocateMissingDocument(record: record, modelContext: modelContext) {
-        case .success(let relocated) where relocated:
-            missingFilePath = nil
-            loadedDocumentID = nil
-            Task { await loadDocumentIfNeeded() }
-        case .success:
-            break
-        case .failure(let error):
-            loadErrorMessage = error.localizedDescription
-        }
+        guard documentRecord != nil else { return }
+        isRelocatePickerPresented = true
     }
 
     private func sendQuoteToAgent(text: String, page: Int, rects: [[Double]], mode: QuoteMode) {

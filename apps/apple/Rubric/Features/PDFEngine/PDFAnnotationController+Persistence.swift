@@ -104,11 +104,15 @@ extension PDFAnnotationController {
         }
     }
 
-    func exportAnnotatedPDF(to destinationURL: URL) throws {
+    func makeAnnotatedPDFExportData() throws -> Data {
         guard let document else {
             throw PDFAtomicWriteError.dataRepresentationFailed
         }
-        let cleanData = try PDFAnnotationEngine.cleanDataRepresentation(of: document)
+        return try PDFAnnotationEngine.cleanDataRepresentation(of: document)
+    }
+
+    func exportAnnotatedPDF(to destinationURL: URL) throws {
+        let cleanData = try makeAnnotatedPDFExportData()
         _ = try PDFAtomicWriter.writeDataAtomically(cleanData, to: destinationURL)
         showTemporaryStatus("已导出带批注 PDF 副本")
     }

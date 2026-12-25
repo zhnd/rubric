@@ -1,8 +1,9 @@
-import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Bindable var settings: RubricSettingsStore
+    @State private var isPickingAgyBinary = false
 
     private var isAgyBinaryExecutable: Bool {
         let trimmed = settings.agyBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -18,7 +19,7 @@ struct SettingsView: View {
                         .textFieldStyle(.roundedBorder)
 
                     Button("浏览…") {
-                        browseForAgyBinary()
+                        isPickingAgyBinary = true
                     }
                 }
 
@@ -61,17 +62,14 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 500, height: 340)
-    }
-
-    private func browseForAgyBinary() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.showsHiddenFiles = true
-        panel.title = "选择 agy 可执行文件"
-        if panel.runModal() == .OK, let url = panel.url {
-            settings.agyBinaryPath = url.path
+        .fileImporter(
+            isPresented: $isPickingAgyBinary,
+            allowedContentTypes: [.unixExecutable, .item],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                settings.agyBinaryPath = url.path
+            }
         }
     }
 }
