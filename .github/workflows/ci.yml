@@ -82,12 +82,24 @@ jobs:
 
       - name: Run macOS unit tests
         run: |
+          rm -rf "$RUNNER_TEMP/RubricTests.xcresult"
           xcodebuild \
             -project apps/apple/Rubric.xcodeproj \
             -scheme Rubric \
             -configuration Debug \
             -destination 'platform=macOS,arch=arm64' \
+            -resultBundlePath "$RUNNER_TEMP/RubricTests.xcresult" \
             test
+
+      - name: Dump macOS test failures
+        if: failure()
+        run: |
+          if [ -d "$RUNNER_TEMP/RubricTests.xcresult" ]; then
+            xcrun xcresulttool get test-results tests \
+              --path "$RUNNER_TEMP/RubricTests.xcresult" \
+              --format json \
+              | jq -r '.. | objects | select(.result? == "Failed" and (.name? or .nodeType? == "Failure Message")) | "\(.nodeType // "Node"): \(.name // "")"'
+          fi
 
       - name: Verify Release build
         run: |
