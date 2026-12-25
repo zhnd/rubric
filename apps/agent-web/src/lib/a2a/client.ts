@@ -21,6 +21,7 @@ import {
   createPdfContextDataPart,
 } from "@rubric/bridge-schema";
 import { type RubricBridge } from "../bridge/rubric-bridge.ts";
+import { createUniqueId } from "../id.ts";
 import { createBridgeFetch } from "./bridge-fetch.ts";
 
 export interface CreateRubricA2AClientOptions {
@@ -32,16 +33,6 @@ export interface CreateRubricA2AClientOptions {
 export interface RubricA2AConnection {
   client: Client;
   agentCard: AgentCard;
-}
-
-function generateMessageId(): string {
-  if (
-    typeof globalThis.crypto !== "undefined" &&
-    typeof globalThis.crypto.randomUUID === "function"
-  ) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export async function createRubricA2AClient(
@@ -104,7 +95,7 @@ export function buildA2ASendMessageRequest(
   return {
     tenant: "",
     message: {
-      messageId: generateMessageId(),
+      messageId: createUniqueId("msg"),
       contextId: params.contextId ?? params.docMeta?.a2aContextId ?? "",
       taskId: "",
       role: Role.ROLE_USER,

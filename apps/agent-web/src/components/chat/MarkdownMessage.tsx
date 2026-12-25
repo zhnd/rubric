@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, Fragment, type ReactNode } from "react";
+import { Children, Fragment, memo, type ReactNode, useMemo } from "react";
 import { parsePageCitations } from "@rubric/bridge-schema";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
@@ -12,6 +12,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+
+const REMARK_PLUGINS = [remarkMath];
+const REHYPE_PLUGINS = [rehypeKatex];
 
 interface MarkdownMessageProps {
   content: string;
@@ -82,12 +85,11 @@ function transformChildrenCitations(
   });
 }
 
-export function MarkdownMessage({
-  content,
-  onJumpToPage,
-  onOpenExternalURL,
-}: MarkdownMessageProps) {
-  const components: Components = {
+function createMarkdownComponents(
+  onJumpToPage: (page: number) => void,
+  onOpenExternalURL: (url: string) => void
+): Components {
+  return {
     p: ({ children }) => (
       <p className="mb-2.5 leading-relaxed last:mb-0">
         {transformChildrenCitations(children, onJumpToPage)}
@@ -169,12 +171,23 @@ export function MarkdownMessage({
       );
     },
   };
+}
+
+function MarkdownMessageImpl({
+  content,
+  onJumpToPage,
+  onOpenExternalURL,
+}: MarkdownMessageProps) {
+  const components = useMemo(
+    () => createMarkdownComponents(onJumpToPage, onOpenExternalURL),
+    [onJumpToPage, onOpenExternalURL]
+  );
 
   return (
     <div className="rubric-markdown text-[13px] break-words text-foreground">
       <ReactMarkdown
-        remarkPlugins={[remarkMath]}
-        rehypePlugins={[rehypeKatex]}
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
         components={components}
       >
         {content}
@@ -182,3 +195,5 @@ export function MarkdownMessage({
     </div>
   );
 }
+
+export const MarkdownMessage = memo(MarkdownMessageImpl);

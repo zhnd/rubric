@@ -3,6 +3,7 @@ import {
   isPlainObject,
 } from "@rubric/bridge-schema";
 import { type RubricBridge } from "../bridge/rubric-bridge.ts";
+import { createUniqueId } from "../id.ts";
 
 export interface CreateBridgeFetchOptions {
   bridge: RubricBridge;
@@ -13,16 +14,6 @@ const STREAMING_RPC_METHODS = new Set<string>([
   "SendStreamingMessage",
   "SubscribeToTask",
 ]);
-
-function generateStreamId(): string {
-  if (
-    typeof globalThis.crypto !== "undefined" &&
-    typeof globalThis.crypto.randomUUID === "function"
-  ) {
-    return globalThis.crypto.randomUUID();
-  }
-  return `stream-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
 
 function createAbortError(): Error {
   if (typeof DOMException !== "undefined") {
@@ -153,7 +144,7 @@ export function createBridgeFetch(
       rpcMeta.method !== null &&
       STREAMING_RPC_METHODS.has(rpcMeta.method)
     ) {
-      const streamId = generateStreamId();
+      const streamId = createUniqueId("stream");
       const encoder = new TextEncoder();
       let closed = false;
       let started = false;
