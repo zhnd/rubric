@@ -1,0 +1,12 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="titanium" x1="210" y1="210" x2="620" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5C6678"/>
+      <stop offset="48%" stop-color="#3A4252"/>
+      <stop offset="100%" stop-color="#252A35"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-12 422 494)">
+    <rect x="218" y="214" width="408" height="560" rx="88" fill="url(#titanium)"/>
+  </g>
+</svg>

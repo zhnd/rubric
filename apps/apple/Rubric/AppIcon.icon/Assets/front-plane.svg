@@ -1,0 +1,10 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ceramic" x1="391" y1="333" x2="837" y2="815" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#F1F4F8"/>
+      <stop offset="100%" stop-color="#DFE5EE"/>
+    </linearGradient>
+  </defs>
+  <rect x="391" y="333" width="446" height="482" rx="88" fill="url(#ceramic)"/>
+</svg>
