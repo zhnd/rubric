@@ -158,6 +158,100 @@ final class RubricExperienceAuditUITests: XCTestCase {
         app.terminate()
     }
 
+    func testTopBarLayoutAcrossLibraryAndReaderTransitions() throws {
+        let pdfURL = try createSyntheticAcademicPaperPDF()
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-in-memory",
+            "--uitest-pdf-path", pdfURL.path
+        ]
+        app.launch()
+        app.activate()
+
+        let mainWindow = app.windows.element(boundBy: 0)
+        XCTAssertTrue(mainWindow.waitForExistence(timeout: 8), "Main window failed to appear")
+        let readerTitlePredicate = NSPredicate(format: "title CONTAINS[c] %@", "Agentic Bug Reproduction")
+        expectation(for: readerTitlePredicate, evaluatedWith: mainWindow)
+        waitForExpectations(timeout: 8)
+        Thread.sleep(forTimeInterval: 0.6)
+
+        attachScreenshot(mainWindow, name: "topbar-01-reader-initial")
+        attachText(mainWindow.debugDescription, name: "topbar-01-reader-tree")
+        assertReaderTopBarGeometry(in: mainWindow, label: "initial open")
+
+        // Hide sidebar via Ctrl+Cmd+S
+        mainWindow.typeKey("s", modifierFlags: [.control, .command])
+        Thread.sleep(forTimeInterval: 0.5)
+        attachScreenshot(mainWindow, name: "topbar-02-reader-sidebar-hidden")
+
+        // Restore sidebar via Ctrl+Cmd+S
+        mainWindow.typeKey("s", modifierFlags: [.control, .command])
+        Thread.sleep(forTimeInterval: 0.5)
+        attachScreenshot(mainWindow, name: "topbar-03-reader-sidebar-restored")
+        assertReaderTopBarGeometry(in: mainWindow, label: "sidebar restored")
+
+        // Open Agent Inspector via Opt+Cmd+I
+        mainWindow.typeKey("i", modifierFlags: [.option, .command])
+        Thread.sleep(forTimeInterval: 0.6)
+        attachScreenshot(mainWindow, name: "topbar-04-reader-with-inspector")
+
+        // Return to Library via Cmd+L
+        mainWindow.typeKey("l", modifierFlags: .command)
+        let libraryTitlePredicate = NSPredicate(format: "title CONTAINS[c] %@", "全部文档")
+        expectation(for: libraryTitlePredicate, evaluatedWith: mainWindow)
+        waitForExpectations(timeout: 5)
+        Thread.sleep(forTimeInterval: 0.5)
+        attachScreenshot(mainWindow, name: "topbar-05-returned-to-library")
+        attachText(mainWindow.debugDescription, name: "topbar-05-library-tree")
+
+        XCTAssertFalse(mainWindow.toolbars.buttons["返回文库"].exists, "Back button should not leak into Library toolbar")
+        XCTAssertFalse(mainWindow.toolbars.buttons["Agent 助手"].exists, "Inspector toggle should not leak into Library toolbar")
+        XCTAssertTrue(mainWindow.toolbars.buttons["导入 PDF"].exists, "Library import button should be present")
+
+        // Re-open document from Library to verify repeated round-trips preserve toolbar geometry
+        let docTitle = mainWindow.staticTexts.matching(NSPredicate(format: "value CONTAINS[c] %@", "Agentic Bug Reproduction")).firstMatch
+        XCTAssertTrue(docTitle.waitForExistence(timeout: 3), "Document card should appear in Library")
+        docTitle.click()
+        expectation(for: readerTitlePredicate, evaluatedWith: mainWindow)
+        waitForExpectations(timeout: 5)
+        Thread.sleep(forTimeInterval: 0.6)
+        attachScreenshot(mainWindow, name: "topbar-06-reader-reopened")
+        assertReaderTopBarGeometry(in: mainWindow, label: "reopened from library")
+
+        app.terminate()
+    }
+
+    private func assertReaderTopBarGeometry(in window: XCUIElement, label: String) {
+        let toolbar = window.toolbars.firstMatch
+        XCTAssertTrue(toolbar.exists, "[\(label)] Toolbar should exist")
+
+        let sidebarMenu = toolbar.menuButtons["sidebar.left"].firstMatch
+        let backButton = toolbar.buttons["返回文库"].firstMatch
+        XCTAssertTrue(sidebarMenu.exists, "[\(label)] Sidebar menu button should exist")
+        XCTAssertTrue(backButton.exists, "[\(label)] Return to Library button should exist")
+
+        // Sidebar menu stays to the left of the Back button (inside sidebar section)
+        XCTAssertLessThanOrEqual(
+            sidebarMenu.frame.maxX,
+            backButton.frame.minX + 2,
+            "[\(label)] Sidebar menu (\(sidebarMenu.frame)) must stay left of Back button (\(backButton.frame))"
+        )
+
+        // First sidebar scroll view starts at or below toolbar bottom (never under traffic lights)
+        let splitView = window.splitGroups.matching(NSPredicate(format: "identifier CONTAINS %@", "SidebarNavigationSplitView")).firstMatch
+        if splitView.exists {
+            let sidebarScroll = splitView.scrollViews.element(boundBy: 0)
+            if sidebarScroll.exists {
+                XCTAssertGreaterThanOrEqual(
+                    sidebarScroll.frame.minY,
+                    toolbar.frame.maxY - 2,
+                    "[\(label)] Sidebar scroll view (\(sidebarScroll.frame)) must not overlap toolbar (\(toolbar.frame))"
+                )
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func attachScreenshot(_ element: XCUIElement, name: String) {

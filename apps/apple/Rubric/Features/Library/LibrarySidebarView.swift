@@ -27,7 +27,6 @@ struct LibrarySidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationSplitViewColumnWidth(min: 185, ideal: 208, max: 250)
     }
 
     private func countForFilter(_ filter: LibraryFilter) -> Int {

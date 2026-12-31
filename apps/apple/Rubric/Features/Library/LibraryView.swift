@@ -7,16 +7,17 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "LibraryView")
 
+    let documents: [DocumentRecord]
+    @Binding var selectedFilter: LibraryFilter
+    @Binding var sortOrder: LibrarySortOrder
+    @Binding var viewMode: LibraryViewMode
+    @Binding var searchQuery: String
+    @Binding var hasHandledUITestLaunch: Bool
     let onOpenDocument: (UUID) -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
-    @Query(sort: \DocumentRecord.lastOpenedAt, order: .reverse) private var documents: [DocumentRecord]
 
-    @State private var selectedFilter: LibraryFilter = .all
-    @State private var sortOrder: LibrarySortOrder = .lastOpened
-    @State private var viewMode: LibraryViewMode = .grid
-    @State private var searchQuery: String = ""
     @State private var importErrorMessage: String?
     @State private var isDropTargeted = false
     @State private var isImportPickerPresented = false
@@ -54,23 +55,17 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            LibrarySidebarView(
-                selectedFilter: $selectedFilter,
-                documents: documents
-            )
-        } detail: {
-            detailContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(canvasBackground)
-                .navigationTitle(selectedFilter.rawValue)
-                .navigationSubtitle(subtitleText)
-                .searchable(text: $searchQuery, placement: .toolbar, prompt: "搜索标题或作者")
-                .toolbar {
-                    libraryToolbar
-                }
-        }
-        .overlay(alignment: .bottom) {
+        detailContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(canvasBackground)
+            .navigationTitle(selectedFilter.rawValue)
+            .navigationSubtitle(subtitleText)
+            .toolbarBackgroundVisibility(.automatic, for: .windowToolbar)
+            .searchable(text: $searchQuery, placement: .toolbar, prompt: "搜索标题或作者")
+            .toolbar {
+                libraryToolbar
+            }
+            .overlay(alignment: .bottom) {
             if let importErrorMessage {
                 HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -324,6 +319,8 @@ struct LibraryView: View {
     // MARK: - Actions
 
     private func openUITestPDFIfConfigured() {
+        guard !hasHandledUITestLaunch else { return }
+        hasHandledUITestLaunch = true
         let args = ProcessInfo.processInfo.arguments
         guard let flagIdx = args.firstIndex(of: "--uitest-pdf-path"),
               args.indices.contains(flagIdx + 1) else {

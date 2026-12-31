@@ -298,6 +298,7 @@ final class ReaderWindowCoordinator {
 
 struct WindowLifecycleObserver: NSViewRepresentable {
     let onWindowAttached: (NSWindow) -> Void
+    var onWindowUpdated: (NSWindow) -> Void = { _ in }
     let onWillCloseOrTerminate: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -311,6 +312,9 @@ struct WindowLifecycleObserver: NSViewRepresentable {
         let view = ObserverNSView()
         view.onWindowChange = { window in
             context.coordinator.attach(to: window)
+            if let window {
+                onWindowUpdated(window)
+            }
         }
         return view
     }
@@ -320,6 +324,7 @@ struct WindowLifecycleObserver: NSViewRepresentable {
         context.coordinator.onWillCloseOrTerminate = onWillCloseOrTerminate
         if let window = nsView.window {
             context.coordinator.attach(to: window)
+            onWindowUpdated(window)
         }
     }
 
