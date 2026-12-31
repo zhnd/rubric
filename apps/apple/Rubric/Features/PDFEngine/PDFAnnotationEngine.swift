@@ -160,23 +160,155 @@ enum PDFAnnotationEngine {
     }
 
     static func removeAnnotationWithPopup(_ annotation: PDFAnnotation, from page: PDFPage) {
+        var matchedPopupBounds: [CGRect] = []
         if let popup = annotation.popup {
+            matchedPopupBounds.append(popup.bounds)
             page.removeAnnotation(popup)
             annotation.popup = nil
         }
-        // On some macOS PDFKit versions, a reloaded /Popup may only retain its /Parent link
-        // rather than matching `annotation.popup`. Remove any linked child popups too.
+
+        // After reloading a PDF from disk, PDFKit often drops both `annotation.popup` and
+        // `popup.value(forAnnotationKey: .parent)` on the Objective-C wrapper even though the
+        // underlying `CGPDFPage` `/Annots` dictionaries retain the ISO 32000-1 `/Popup` and
+        // `/Parent` links. Resolve linked popups from `CGPDFPage` so orphaned popups are removed
+        // cleanly across macOS versions without touching popups owned by other annotations.
+        matchedPopupBounds.append(contentsOf: linkedPopupBoundsInCGPDFPage(for: annotation, on: page))
+
         for candidate in page.annotations {
-            guard let type = candidate.type?.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased(),
-                  type == "popup" else {
+            guard normalizedAnnotationType(candidate.type) == "popup" else {
                 continue
             }
-            if let parent = candidate.value(forAnnotationKey: .parent) as? PDFAnnotation,
-               parent === annotation {
+            let matchesParentRef = (candidate.value(forAnnotationKey: .parent) as? PDFAnnotation) === annotation
+            let matchesLinkedBounds = matchedPopupBounds.contains { rectsApproximatelyEqual($0, candidate.bounds) }
+            if matchesParentRef || matchesLinkedBounds {
                 page.removeAnnotation(candidate)
             }
         }
         page.removeAnnotation(annotation)
+    }
+
+    private static func normalizedAnnotationType(_ rawType: String?) -> String? {
+        guard let rawType else { return nil }
+        let normalized = rawType
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    private static func rectsApproximatelyEqual(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat = 0.75) -> Bool {
+        abs(lhs.minX - rhs.minX) <= tolerance
+            && abs(lhs.minY - rhs.minY) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
+    }
+
+    private static func cgPDFAnnotationSubtype(_ dict: CGPDFDictionaryRef) -> String? {
+        var name: UnsafePointer<CChar>?
+        guard CGPDFDictionaryGetName(dict, "Subtype", &name), let name else { return nil }
+        return normalizedAnnotationType(String(cString: name))
+    }
+
+    private static func cgPDFAnnotationRect(_ dict: CGPDFDictionaryRef) -> CGRect? {
+        var rectArray: CGPDFArrayRef?
+        guard CGPDFDictionaryGetArray(dict, "Rect", &rectArray),
+              let rectArray,
+              CGPDFArrayGetCount(rectArray) >= 4 else {
+            return nil
+        }
+        var x1: CGPDFReal = 0
+        var y1: CGPDFReal = 0
+        var x2: CGPDFReal = 0
+        var y2: CGPDFReal = 0
+        guard CGPDFArrayGetNumber(rectArray, 0, &x1),
+              CGPDFArrayGetNumber(rectArray, 1, &y1),
+              CGPDFArrayGetNumber(rectArray, 2, &x2),
+              CGPDFArrayGetNumber(rectArray, 3, &y2) else {
+            return nil
+        }
+        return CGRect(
+            x: min(x1, x2),
+            y: min(y1, y2),
+            width: abs(x2 - x1),
+            height: abs(y2 - y1)
+        )
+    }
+
+    private static func cgPDFAnnotationContents(_ dict: CGPDFDictionaryRef) -> String? {
+        var cgString: CGPDFStringRef?
+        guard CGPDFDictionaryGetString(dict, "Contents", &cgString), let cgString else { return nil }
+        return CGPDFStringCopyTextString(cgString) as String?
+    }
+
+    private static func linkedPopupBoundsInCGPDFPage(for annotation: PDFAnnotation, on page: PDFPage) -> [CGRect] {
+        guard let targetType = normalizedAnnotationType(annotation.type),
+              let pageDict = page.pageRef?.dictionary else {
+            return []
+        }
+
+        var annotsArray: CGPDFArrayRef?
+        guard CGPDFDictionaryGetArray(pageDict, "Annots", &annotsArray), let annotsArray else {
+            return []
+        }
+
+        let count = CGPDFArrayGetCount(annotsArray)
+        var allDicts: [CGPDFDictionaryRef] = []
+        allDicts.reserveCapacity(count)
+        for index in 0..<count {
+            var dict: CGPDFDictionaryRef?
+            if CGPDFArrayGetDictionary(annotsArray, index, &dict), let dict {
+                allDicts.append(dict)
+            }
+        }
+
+        var matchingParents = allDicts.filter { dict in
+            guard cgPDFAnnotationSubtype(dict) == targetType,
+                  let rect = cgPDFAnnotationRect(dict) else {
+                return false
+            }
+            return rectsApproximatelyEqual(rect, annotation.bounds)
+        }
+
+        if matchingParents.count > 1,
+           let targetContents = annotation.contents?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !targetContents.isEmpty {
+            let exactContentsMatches = matchingParents.filter { dict in
+                cgPDFAnnotationContents(dict)?.trimmingCharacters(in: .whitespacesAndNewlines) == targetContents
+            }
+            if !exactContentsMatches.isEmpty {
+                matchingParents = exactContentsMatches
+            }
+        }
+
+        var popupRects: [CGRect] = []
+
+        // Direction 1: Parent annotation dictionary -> /Popup reference
+        for parentDict in matchingParents {
+            var popupDict: CGPDFDictionaryRef?
+            if CGPDFDictionaryGetDictionary(parentDict, "Popup", &popupDict),
+               let popupDict,
+               let rect = cgPDFAnnotationRect(popupDict) {
+                popupRects.append(rect)
+            }
+        }
+
+        // Direction 2: /Popup dictionary -> /Parent reference
+        for dict in allDicts where cgPDFAnnotationSubtype(dict) == "popup" {
+            var parentDict: CGPDFDictionaryRef?
+            guard CGPDFDictionaryGetDictionary(dict, "Parent", &parentDict),
+                  let parentDict,
+                  let popupRect = cgPDFAnnotationRect(dict) else {
+                continue
+            }
+            let matchesByPointer = matchingParents.contains { $0 == parentDict }
+            let matchesByGeometry = cgPDFAnnotationSubtype(parentDict) == targetType
+                && cgPDFAnnotationRect(parentDict).map { rectsApproximatelyEqual($0, annotation.bounds) } == true
+            if matchesByPointer || matchesByGeometry {
+                popupRects.append(popupRect)
+            }
+        }
+
+        return popupRects
     }
 
     static func hitTestAnnotation(at pagePoint: CGPoint, on page: PDFPage) -> PDFAnnotation? {

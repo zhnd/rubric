@@ -843,6 +843,81 @@ final class Phase2PDFAnnotationAndReadingTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testReloadedPDFWithCGPDFLinkedPopupsRemovesOnlyTargetPopup() async throws {
+        // Synthesizing via PDFPage() + dataRepresentation() guarantees PDFKit writes both
+        // /Popup and /Parent into /Annots on all macOS versions (including macOS 26 and 27),
+        // exercising the CGPDFDictionary fallback even when PDFKit reloads `annotation.popup == nil`.
+        let fileURL = try TestFixtures.makeTempDirectory(prefix: "cgpdf-popup-test")
+            .appendingPathComponent("linked-popups.pdf")
+        defer { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
+
+        let initialDoc = PDFDocument()
+        let page = PDFPage()
+        initialDoc.insert(page, at: 0)
+
+        let h1 = PDFAnnotation(bounds: CGRect(x: 50, y: 700, width: 120, height: 18), forType: .highlight, withProperties: nil)
+        h1.color = NSColor(deviceRed: 1.0, green: 1.0, blue: 0.0, alpha: 1.0)
+        h1.contents = "First note"
+        let p1 = PDFAnnotation(bounds: CGRect(x: 280, y: 660, width: 160, height: 80), forType: .popup, withProperties: nil)
+        h1.popup = p1
+
+        let h2 = PDFAnnotation(bounds: CGRect(x: 50, y: 640, width: 120, height: 18), forType: .highlight, withProperties: nil)
+        h2.color = NSColor(deviceRed: 0.0, green: 1.0, blue: 0.0, alpha: 1.0)
+        h2.contents = "Second note"
+        let p2 = PDFAnnotation(bounds: CGRect(x: 280, y: 560, width: 160, height: 80), forType: .popup, withProperties: nil)
+        h2.popup = p2
+
+        page.addAnnotation(h1)
+        page.addAnnotation(p1)
+        page.addAnnotation(h2)
+        page.addAnnotation(p2)
+
+        let pdfData = try XCTUnwrap(initialDoc.dataRepresentation())
+        try pdfData.write(to: fileURL)
+
+        let reopened = try XCTUnwrap(PDFDocument(url: fileURL))
+        let rp1 = try XCTUnwrap(reopened.page(at: 0))
+        XCTAssertEqual(
+            rp1.annotations.filter { $0.type == "Popup" }.count,
+            2,
+            "Fixture must contain 2 reloaded Popup annotations to exercise CGPDF popup cleanup"
+        )
+
+        let container = try makeInMemoryContainer()
+        let context = container.mainContext
+        let record = try makeDocumentRecord(url: fileURL, document: reopened, context: context)
+        let controller = PDFAnnotationController()
+        controller.configure(
+            document: reopened,
+            fileURL: fileURL,
+            documentRecord: record,
+            modelContext: context,
+            undoManager: UndoManager()
+        )
+        XCTAssertEqual(controller.items.count, 2)
+
+        // Delete first highlight -> only first popup (y=660) should be removed; second popup (y=560) stays.
+        let firstID = try XCTUnwrap(controller.items.first(where: { $0.note == "First note" })?.id)
+        controller.deleteAnnotation(id: firstID)
+        let remainingPopupsAfterFirstDelete = rp1.annotations.filter { $0.type == "Popup" }
+        XCTAssertEqual(remainingPopupsAfterFirstDelete.count, 1)
+        XCTAssertEqual(remainingPopupsAfterFirstDelete[0].bounds.minY, 560, accuracy: 1.0)
+
+        // Delete second highlight -> all popups removed both in memory and after atomic save + reload.
+        let secondID = try XCTUnwrap(controller.items.first(where: { $0.note == "Second note" })?.id)
+        controller.deleteAnnotation(id: secondID)
+        XCTAssertTrue(rp1.annotations.filter { $0.type == "Popup" }.isEmpty)
+
+        let saved = await controller.saveNow(showToast: false)
+        XCTAssertTrue(saved, "controller.saveNow failed: \(controller.lastSaveError ?? "unknown")")
+
+        let afterReload = try XCTUnwrap(PDFDocument(url: fileURL))
+        let finalP1 = try XCTUnwrap(afterReload.page(at: 0))
+        XCTAssertTrue(finalP1.annotations.filter(PDFAnnotationEngine.isSupportedUserAnnotation).isEmpty)
+        XCTAssertTrue(finalP1.annotations.filter { $0.type == "Popup" }.isEmpty)
+    }
+
     // MARK: - 11. Background Offscreen UI Snapshot Verification (Zero Window Activation)
 
     @MainActor
