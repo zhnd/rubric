@@ -24,6 +24,9 @@ final class ReaderWindowCoordinator {
     let bridgeController: WebBridgeController
 
     private let callbackBox = ConversationCallbackBox()
+    private var progressSaveDebounceTask: Task<Void, Never>?
+    private var hasPendingProgressSave: Bool = false
+    private var boundModelContext: ModelContext?
 
     var annotationController: PDFAnnotationController {
         navigator.annotationController
@@ -85,17 +88,14 @@ final class ReaderWindowCoordinator {
 
     func bindPersistence(to record: DocumentRecord, modelContext: ModelContext) {
         let adapter = self.adapter
+        self.boundModelContext = modelContext
 
-        navigator.onPageOrScaleChanged = { [weak record] pageIndex, scaleFactor in
-            guard let record else { return }
+        navigator.onPageOrScaleChanged = { [weak self, weak record] pageIndex, scaleFactor in
+            guard let self, let record else { return }
             record.lastPageIndex = pageIndex
             record.lastScaleFactor = scaleFactor
             record.lastOpenedAt = .now
-            do {
-                try modelContext.save()
-            } catch {
-                Self.logger.error("Failed saving reading progress: \(error.localizedDescription, privacy: .public)")
-            }
+            self.scheduleProgressSave(modelContext: modelContext)
             let oneBased = pageIndex + 1
             Task {
                 await adapter.updateActiveDocumentCurrentPage(oneBased)
@@ -188,13 +188,39 @@ final class ReaderWindowCoordinator {
     }
 
     func teardown() {
-        annotationController.flushPendingSaveSync()
+        flushPendingProgressSaveSync()
+        navigator.teardown()
         onConversationBound = nil
         onConversationCleared = nil
-        navigator.onPageOrScaleChanged = nil
+        boundModelContext = nil
         let controller = bridgeController
         Task { @MainActor in
             await controller.teardown()
+        }
+    }
+
+    private func scheduleProgressSave(modelContext: ModelContext) {
+        hasPendingProgressSave = true
+        progressSaveDebounceTask?.cancel()
+        progressSaveDebounceTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+            } catch {
+                return
+            }
+            self?.flushPendingProgressSaveSync(modelContext: modelContext)
+        }
+    }
+
+    private func flushPendingProgressSaveSync(modelContext: ModelContext? = nil) {
+        progressSaveDebounceTask?.cancel()
+        progressSaveDebounceTask = nil
+        guard hasPendingProgressSave, let context = modelContext ?? boundModelContext else { return }
+        hasPendingProgressSave = false
+        do {
+            try context.save()
+        } catch {
+            Self.logger.error("Failed saving reading progress: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -293,114 +319,5 @@ final class ReaderWindowCoordinator {
             return true
         }
         return false
-    }
-}
-
-struct WindowLifecycleObserver: NSViewRepresentable {
-    let onWindowAttached: (NSWindow) -> Void
-    var onWindowUpdated: (NSWindow) -> Void = { _ in }
-    let onWillCloseOrTerminate: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            onWindowAttached: onWindowAttached,
-            onWillCloseOrTerminate: onWillCloseOrTerminate
-        )
-    }
-
-    func makeNSView(context: Context) -> ObserverNSView {
-        let view = ObserverNSView()
-        view.onWindowChange = { window in
-            context.coordinator.attach(to: window)
-            if let window {
-                onWindowUpdated(window)
-            }
-        }
-        return view
-    }
-
-    func updateNSView(_ nsView: ObserverNSView, context: Context) {
-        context.coordinator.onWindowAttached = onWindowAttached
-        context.coordinator.onWillCloseOrTerminate = onWillCloseOrTerminate
-        if let window = nsView.window {
-            context.coordinator.attach(to: window)
-            onWindowUpdated(window)
-        }
-    }
-
-    static func dismantleNSView(_ nsView: ObserverNSView, coordinator: Coordinator) {
-        coordinator.detach()
-    }
-
-    final class ObserverNSView: NSView {
-        var onWindowChange: ((NSWindow?) -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            onWindowChange?(window)
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject {
-        var onWindowAttached: (NSWindow) -> Void
-        var onWillCloseOrTerminate: () -> Void
-        private weak var observedWindow: NSWindow?
-        private var tokens: [NSObjectProtocol] = []
-
-        init(
-            onWindowAttached: @escaping (NSWindow) -> Void,
-            onWillCloseOrTerminate: @escaping () -> Void
-        ) {
-            self.onWindowAttached = onWindowAttached
-            self.onWillCloseOrTerminate = onWillCloseOrTerminate
-        }
-
-        func attach(to window: NSWindow?) {
-            guard window !== observedWindow else { return }
-            removeObservers()
-            observedWindow = window
-            guard let window else { return }
-
-            onWindowAttached(window)
-
-            let center = NotificationCenter.default
-            let closeToken = center.addObserver(
-                forName: NSWindow.willCloseNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.onWillCloseOrTerminate()
-                }
-            }
-            let terminateToken = center.addObserver(
-                forName: NSApplication.willTerminateNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.onWillCloseOrTerminate()
-                }
-            }
-            tokens = [closeToken, terminateToken]
-        }
-
-        func detach() {
-            removeObservers()
-            observedWindow = nil
-        }
-
-        private func removeObservers() {
-            let center = NotificationCenter.default
-            for token in tokens {
-                center.removeObserver(token)
-            }
-            tokens.removeAll()
-        }
-
-        nonisolated deinit {
-            // Note: tokens are cleared on main actor when window detaches or app terminates.
-        }
     }
 }

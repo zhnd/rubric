@@ -501,6 +501,72 @@ final class A2ALocalAgyAdapterTests: XCTestCase {
         return try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    func testOneShotSendMessageAndErrorStatuses() async throws {
+        let executor = MockAgyExecutor(handlers: [
+            { _ in
+                [
+                    .stdout(Data("""
+                    {"event":"init","conversation_id":"conv-oneshot-1"}
+                    {"event":"step_update","conversation_id":"conv-oneshot-1","step_update":{"step_type":"agent_response","status":"DONE","text_delta":"One-shot summary [p.2]"}}
+                    {"event":"result","conversation_id":"conv-oneshot-1","result":{"status":"SUCCESS","response":"One-shot summary [p.2]"}}
+                    """.utf8)),
+                    .terminated(0)
+                ]
+            }
+        ])
+        let adapter = A2ALocalAgyAdapter(executor: executor)
+
+        // 405 Method Not Allowed on unsupported HTTP verb
+        let methodNotAllowed = await adapter.handleFetch(
+            params: A2AFetchParams(agentId: RubricConstants.localAgentId, path: "/", method: "DELETE", headers: nil, body: nil)
+        )
+        XCTAssertEqual(methodNotAllowed.status, 405)
+
+        // Malformed JSON-RPC returns -32700
+        let malformed = await adapter.handleFetch(
+            params: A2AFetchParams(agentId: RubricConstants.localAgentId, path: "/", method: "POST", headers: nil, body: "{broken")
+        )
+        XCTAssertEqual(malformed.status, 200)
+        XCTAssertTrue(malformed.body.contains("-32700"))
+
+        // Unknown method returns -32601
+        let unknownMethod = await adapter.handleFetch(
+            params: A2AFetchParams(
+                agentId: RubricConstants.localAgentId,
+                path: "/",
+                method: "POST",
+                headers: nil,
+                body: #"{"jsonrpc":"2.0","id":7,"method":"UnknownMethod","params":{}}"#
+            )
+        )
+        XCTAssertTrue(unknownMethod.body.contains("-32601"))
+
+        // One-shot SendMessage succeeds and binds conversation id
+        let sendMessageBody = """
+        {
+          "jsonrpc": "2.0",
+          "id": 9,
+          "method": "SendMessage",
+          "params": {
+            "message": {
+              "messageId": "m-oneshot",
+              "role": "ROLE_USER",
+              "contextId": "ctx-oneshot",
+              "parts": [{"text": "Summarize"}]
+            }
+          }
+        }
+        """
+        let result = await adapter.handleFetch(
+            params: A2AFetchParams(agentId: RubricConstants.localAgentId, path: "/", method: "POST", headers: nil, body: sendMessageBody)
+        )
+        XCTAssertEqual(result.status, 200)
+        XCTAssertTrue(result.body.contains("One-shot summary [p.2]"))
+        XCTAssertTrue(result.body.contains("TASK_STATE_COMPLETED"))
+        let mapped = await adapter.mappedConversationId(for: "ctx-oneshot")
+        XCTAssertEqual(mapped, "conv-oneshot-1")
+    }
+
     private func decodeSSEFrameJSON(_ frame: String) throws -> [String: Any] {
         let stripped = frame
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -519,11 +585,9 @@ private final class MockAgyProcessSession: AgyProcessSession, @unchecked Sendabl
     private var cancelWaiter: CheckedContinuation<Void, Never>?
 
     init() {
-        var captured: AsyncStream<AgyProcessOutput>.Continuation?
-        self.stream = AsyncStream<AgyProcessOutput> { cont in
-            captured = cont
-        }
-        self.continuation = captured!
+        let (stream, continuation) = AsyncStream.makeStream(of: AgyProcessOutput.self)
+        self.stream = stream
+        self.continuation = continuation
     }
 
     func emit(_ outputs: [AgyProcessOutput]) {

@@ -73,6 +73,9 @@ export function PromptComposer({
 
         <Textarea
           ref={textareaRef}
+          aria-label={
+            pendingQuote ? "针对所选引用输入问题" : "针对当前文档输入问题"
+          }
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown}

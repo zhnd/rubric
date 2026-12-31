@@ -2,6 +2,12 @@ import AppKit
 import SwiftData
 import SwiftUI
 
+@MainActor
+private final class WorkspaceWindowReferenceBox {
+    weak var window: NSWindow?
+    var currentDocumentID: UUID?
+}
+
 /// Single persistent `NavigationSplitView` root for the window.
 ///
 /// Keeping one `NavigationSplitView` for the lifetime of the `NSWindow` prevents
@@ -9,9 +15,13 @@ import SwiftUI
 /// insets from breaking when switching between Library and Reader modes.
 struct RootWorkspaceView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.openWindow) private var openWindow
     @Query(sort: \DocumentRecord.lastOpenedAt, order: .reverse) private var documents: [DocumentRecord]
 
+    @State private var workspaceID = UUID()
+    @State private var windowRefBox = WorkspaceWindowReferenceBox()
     @State private var readerSession: ReaderWorkspaceSession?
+    @State private var externalOpenErrorMessage: String?
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var isInspectorPresented: Bool = false
 
@@ -112,20 +122,40 @@ struct RootWorkspaceView: View {
                     .inspectorColumnWidth(min: 340, ideal: 400, max: 560)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let externalOpenErrorMessage {
+                RubricErrorBanner(message: externalOpenErrorMessage) {
+                    self.externalOpenErrorMessage = nil
+                }
+            }
+        }
         .background(
             WindowLifecycleObserver(
                 onWindowAttached: { window in
+                    windowRefBox.window = window
                     applyWindowTitlebarStyle(to: window)
+                    registerWithExternalDocumentRouter()
                 },
                 onWindowUpdated: { window in
+                    windowRefBox.window = window
                     applyWindowTitlebarStyle(to: window)
                 },
                 onWillCloseOrTerminate: {
-                    readerSession?.annotationController.flushPendingSaveSync()
+                    readerSession?.teardown()
+                    ExternalDocumentRouter.shared.unregisterWindow(id: workspaceID)
                 }
             )
             .frame(width: 0, height: 0)
         )
+        .onAppear {
+            ExternalDocumentRouter.shared.setOpenWorkspaceWindowAction {
+                openWindow(id: RubricSceneID.main)
+            }
+            registerWithExternalDocumentRouter()
+        }
+        .onDisappear {
+            ExternalDocumentRouter.shared.unregisterWindow(id: workspaceID)
+        }
         .frame(minWidth: 880, minHeight: 580)
     }
 
@@ -185,16 +215,51 @@ struct RootWorkspaceView: View {
         }
     }
 
+    private func registerWithExternalDocumentRouter() {
+        let box = windowRefBox
+        let target = WorkspaceWindowTarget(
+            id: workspaceID,
+            currentDocumentID: { box.currentDocumentID },
+            isKeyWindow: { box.window?.isKeyWindow ?? false },
+            isMainWindow: { box.window?.isMainWindow ?? false },
+            windowOrderingIndex: {
+                guard let window = box.window else { return nil }
+                return NSApp.orderedWindows.firstIndex(where: { $0 === window })
+            },
+            focusWindow: {
+                guard let window = box.window else { return }
+                if window.isMiniaturized {
+                    window.deminiaturize(nil)
+                }
+                window.makeKeyAndOrderFront(nil)
+            },
+            openDocument: { documentID in
+                openDocument(documentID)
+            },
+            showError: { message in
+                externalOpenErrorMessage = message
+            }
+        )
+        ExternalDocumentRouter.shared.registerWindow(target)
+    }
+
     private func openDocument(_ documentID: UUID) {
+        externalOpenErrorMessage = nil
+        if readerSession?.documentID == documentID {
+            windowRefBox.currentDocumentID = documentID
+            return
+        }
         readerSession?.teardown()
         isInspectorPresented = false
         readerSession = ReaderWorkspaceSession(documentID: documentID)
+        windowRefBox.currentDocumentID = documentID
     }
 
     private func returnToLibrary() {
         readerSession?.teardown()
         isInspectorPresented = false
         readerSession = nil
+        windowRefBox.currentDocumentID = nil
     }
 
     private func toggleSidebarVisibility() {

@@ -81,41 +81,43 @@ export function AgentHeader({
     <header className="shrink-0 border-b border-border/70 px-3 py-1.5">
       <Collapsible open={detailsOpen} onOpenChange={setDetailsOpen}>
         <div className="flex h-7 items-center justify-between gap-1.5">
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="group flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-hover)]"
-            >
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    className={`inline-block size-1.5 shrink-0 rounded-full ${statusColorClass}`}
-                    aria-label={statusLabel}
-                  />
-                </TooltipTrigger>
-                <TooltipContent side="bottom">{statusLabel}</TooltipContent>
-              </Tooltip>
-
-              <span className="truncate text-[12px] font-medium tracking-tight text-foreground/90">
-                {agentCard?.name ?? "阅读助手"}
-              </span>
-
-              {!isNativeBridge && (
-                <Badge
-                  variant="outline"
-                  className="h-4 px-1 text-[10px] font-normal text-muted-foreground"
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <CollapsibleTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`${agentCard?.name ?? "阅读助手"}（${statusLabel}）`}
+                  className="group flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  Mock
-                </Badge>
-              )}
+                  <span
+                    role="status"
+                    aria-hidden="true"
+                    className={`inline-block size-1.5 shrink-0 rounded-full ${statusColorClass}`}
+                  />
 
-              <ChevronDown
-                className={`size-3 shrink-0 text-muted-foreground/70 transition-transform duration-150 group-hover:text-foreground ${
-                  detailsOpen ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-          </CollapsibleTrigger>
+                  <span className="truncate text-[12px] font-medium tracking-tight text-foreground/90">
+                    {agentCard?.name ?? "阅读助手"}
+                  </span>
+
+                  {!isNativeBridge && (
+                    <Badge
+                      variant="outline"
+                      className="h-4 px-1 text-[10px] font-normal text-muted-foreground"
+                    >
+                      Mock
+                    </Badge>
+                  )}
+
+                  <ChevronDown
+                    className={`size-3 shrink-0 text-muted-foreground/70 transition-transform duration-150 group-hover:text-foreground ${
+                      detailsOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+              </CollapsibleTrigger>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">{statusLabel}</TooltipContent>
+          </Tooltip>
 
           <div className="flex shrink-0 items-center gap-0.5">
             {docMeta && (

@@ -417,6 +417,150 @@ describe("createBridgeFetch & @a2a-js/sdk integration", () => {
     assert.equal(cancelledTask.status?.state, TaskState.TASK_STATE_CANCELED);
     assert.equal(isTerminalTaskState(cancelledTask.status?.state), true);
   });
+
+  it("handles real Swift SSE wire format ('data: {...}\\n\\n') without double-prefixing", async () => {
+    const requestId = "swift-wire-1";
+    const bridge = new ControlledFakeBridge({
+      onStreamStart: async (params, emit) => {
+        queueMicrotask(() => {
+          emit("a2a.streamEvent", {
+            streamId: params.streamId,
+            kind: "data",
+            payload: `data: ${JSON.stringify({
+              jsonrpc: "2.0",
+              id: requestId,
+              result: {
+                artifactUpdate: {
+                  taskId: "t-swift",
+                  contextId: "ctx-swift",
+                  append: true,
+                  lastChunk: false,
+                  artifact: {
+                    artifactId: "art-swift",
+                    parts: [
+                      {
+                        text: "Swift framed [p.2]",
+                        mediaType: "text/markdown",
+                      },
+                    ],
+                  },
+                },
+              },
+            })}\n\n`,
+          });
+          emit("a2a.streamEvent", { streamId: params.streamId, kind: "done" });
+        });
+        return { started: true };
+      },
+    });
+
+    const bridgeFetch = createBridgeFetch({ bridge });
+    const response = await bridgeFetch("https://rubric-a2a.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: requestId,
+        method: "SendStreamingMessage",
+        params: {
+          message: {
+            messageId: "m-1",
+            role: "ROLE_USER",
+            parts: [{ text: "Hi" }],
+          },
+        },
+      }),
+    });
+
+    const text = await response.text();
+    assert.ok(text.includes("Swift framed [p.2]"));
+    assert.equal(text.includes("data: data:"), false);
+  });
+
+  it("aborts cleanly and cancels native stream if AbortSignal fires while a2a.streamStart is in flight", async () => {
+    let resolveStart!: (res: BridgeMethodResultMap["a2a.streamStart"]) => void;
+    let markStartInvoked!: () => void;
+    const startInvoked = new Promise<void>((resolve) => {
+      markStartInvoked = resolve;
+    });
+    const bridge = new ControlledFakeBridge({
+      onStreamStart: () => {
+        markStartInvoked();
+        return new Promise<BridgeMethodResultMap["a2a.streamStart"]>(
+          (resolve) => {
+            resolveStart = resolve;
+          }
+        );
+      },
+    });
+
+    const abortController = new AbortController();
+    const bridgeFetch = createBridgeFetch({ bridge });
+    const pendingFetch = bridgeFetch("https://rubric-a2a.local/", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: abortController.signal,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: "abort-mid-start",
+        method: "SendStreamingMessage",
+        params: {
+          message: {
+            messageId: "m-2",
+            role: "ROLE_USER",
+            parts: [{ text: "Wait" }],
+          },
+        },
+      }),
+    });
+
+    await startInvoked;
+    abortController.abort();
+    resolveStart({ started: true });
+
+    await assert.rejects(
+      () => pendingFetch,
+      (error: unknown) => error instanceof Error && error.name === "AbortError"
+    );
+    assert.ok(
+      bridge.streamCancelCalls.length >= 1,
+      "Expected a2a.streamCancel to be invoked after abort-during-streamStart"
+    );
+  });
+
+  it("handles null-body HTTP statuses (204/304), pre-aborted signals, and unsupported methods safely", async () => {
+    const bridge = new ControlledFakeBridge({
+      onFetch: async () => ({
+        status: 204,
+        headers: {},
+        body: "",
+      }),
+    });
+
+    const bridgeFetch = createBridgeFetch({ bridge });
+    const noContent = await bridgeFetch("https://rubric-a2a.local/health", {
+      method: "GET",
+    });
+    assert.equal(noContent.status, 204);
+    assert.equal(await noContent.text(), "");
+
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+    await assert.rejects(
+      () =>
+        bridgeFetch("https://rubric-a2a.local/health", {
+          method: "GET",
+          signal: alreadyAborted.signal,
+        }),
+      (error: unknown) => error instanceof Error && error.name === "AbortError"
+    );
+
+    await assert.rejects(
+      () =>
+        bridgeFetch("https://rubric-a2a.local/health", { method: "DELETE" }),
+      /Unsupported A2A bridge HTTP method/
+    );
+  });
 });
 
 describe("buildA2ASendMessageRequest & frontend guardrails", () => {

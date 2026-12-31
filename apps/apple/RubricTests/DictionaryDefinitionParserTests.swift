@@ -39,13 +39,23 @@ final class DictionaryDefinitionParserTests: XCTestCase {
     }
 
     @MainActor
-    func testDictionaryServiceStemFallbackForAgentic() {
-        let service = DictionaryLookupService()
-        let entry = service.lookup(text: "Agentic")
-        if let entry {
-            XCTAssertEqual(entry.queriedTerm, "Agentic")
-            XCTAssertFalse(entry.sections.isEmpty)
-        }
+    func testDictionaryServiceStemFallbackForAgentic() throws {
+        var queriedTerms: [String] = []
+        let service = DictionaryLookupService(rawDefinitionProvider: { query in
+            queriedTerms.append(query)
+            if query == "agent" {
+                return "agent | BrE ˈeɪdʒənt | noun ① 代理；智能体"
+            }
+            return nil
+        })
+
+        let entry = try XCTUnwrap(service.lookup(text: "Agentic"))
+        XCTAssertEqual(entry.queriedTerm, "Agentic")
+        XCTAssertEqual(entry.headword, "agent")
+        XCTAssertTrue(entry.isStemFallback)
+        XCTAssertFalse(entry.sections.isEmpty)
+        XCTAssertTrue(queriedTerms.contains("Agentic"))
+        XCTAssertTrue(queriedTerms.contains("agent"))
     }
 
     func testLanguageDetectorNeverReturnsAmbiguousNilAndUsesContext() {

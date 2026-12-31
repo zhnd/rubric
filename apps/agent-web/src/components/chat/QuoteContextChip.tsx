@@ -53,6 +53,7 @@ export function QuoteContextChip({
           {isLong && (
             <button
               type="button"
+              aria-expanded={expanded}
               aria-label={expanded ? "收起引用" : "展开引用"}
               onClick={() => setExpanded((prev) => !prev)}
               className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[var(--surface-hover)] hover:text-foreground"

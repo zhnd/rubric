@@ -27,7 +27,9 @@ function computeContrastingForeground(hex: string): string {
 
   const luminance =
     0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-  return luminance > 0.45 ? "#09090b" : "#ffffff";
+  // Keep macOS Blue (#007aff, L≈0.21) on white text while switching brighter accents
+  // (Green #34c759, Orange #ff9500, Yellow #ffcc00) to high-contrast dark ink.
+  return luminance > 0.32 ? "#09090b" : "#ffffff";
 }
 
 export function applyThemeToDocument(theme: ThemeChangedPayload): void {

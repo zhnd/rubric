@@ -6,13 +6,25 @@ final class LibraryThumbnailCache: @unchecked Sendable {
     static let shared = LibraryThumbnailCache()
 
     private let cache = NSCache<NSString, NSImage>()
+    private let keysLock = NSLock()
+    private var keysByBaseKey: [String: Set<String>] = [:]
 
     private init() {
-        cache.countLimit = 120
+        cache.countLimit = 180
     }
 
-    func cachedThumbnail(cacheKey: String) -> NSImage? {
-        cache.object(forKey: cacheKey as NSString)
+    private func resolvedCacheKey(baseKey: String, targetPixelSize: CGSize) -> String {
+        let w = max(1, Int(targetPixelSize.width.rounded()))
+        let h = max(1, Int(targetPixelSize.height.rounded()))
+        return "\(baseKey)@\(w)x\(h)"
+    }
+
+    func cachedThumbnail(
+        cacheKey: String,
+        targetPixelSize: CGSize = CGSize(width: 360, height: 486)
+    ) -> NSImage? {
+        let key = resolvedCacheKey(baseKey: cacheKey, targetPixelSize: targetPixelSize)
+        return cache.object(forKey: key as NSString)
     }
 
     func thumbnail(
@@ -20,21 +32,35 @@ final class LibraryThumbnailCache: @unchecked Sendable {
         cacheKey: String,
         targetPixelSize: CGSize = CGSize(width: 360, height: 486)
     ) async -> NSImage? {
-        if let existing = cache.object(forKey: cacheKey as NSString) {
+        let key = resolvedCacheKey(baseKey: cacheKey, targetPixelSize: targetPixelSize)
+        if let existing = cache.object(forKey: key as NSString) {
             return existing
         }
 
-        let rendered: NSImage? = await Task.detached(priority: .userInitiated) {
-            Self.renderFirstPageCover(at: fileURL, targetPixelSize: targetPixelSize)
-        }.value
+        let rendered: NSImage? = await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled else { return nil }
+                return Self.renderFirstPageCover(at: fileURL, targetPixelSize: targetPixelSize)
+            }.value
+        } onCancel: {}
 
+        guard !Task.isCancelled else { return nil }
         if let rendered {
-            cache.setObject(rendered, forKey: cacheKey as NSString)
+            cache.setObject(rendered, forKey: key as NSString)
+            keysLock.withLock {
+                keysByBaseKey[cacheKey, default: []].insert(key)
+            }
         }
         return rendered
     }
 
     func invalidate(cacheKey: String) {
+        let keysToRemove = keysLock.withLock {
+            keysByBaseKey.removeValue(forKey: cacheKey) ?? []
+        }
+        for key in keysToRemove {
+            cache.removeObject(forKey: key as NSString)
+        }
         cache.removeObject(forKey: cacheKey as NSString)
     }
 

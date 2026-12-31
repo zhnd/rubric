@@ -297,4 +297,10 @@ final class WebBridgeControllerTests: XCTestCase {
         XCTAssertEqual(cancelCalls.first?.streamId, "s-1")
         XCTAssertEqual(cancelCalls.first?.taskId, "t-1")
     }
+
+    func testResolveRemoteURLPreservesQueryStringsWithoutEncodingQuestionMark() throws {
+        let baseURL = try XCTUnwrap(URL(string: "https://agent.example.com/a2a"))
+        let resolved = WebBridgeController.resolveRemoteURL(baseURL: baseURL, path: "/tasks?limit=10&cursor=abc")
+        XCTAssertEqual(resolved.absoluteString, "https://agent.example.com/tasks?limit=10&cursor=abc")
+    }
 }

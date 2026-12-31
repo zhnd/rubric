@@ -16,23 +16,34 @@ if [[ ! -f "${OUT_DIR}/index.html" ]]; then
   exit 1
 fi
 
+STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rubric-web-bundle.XXXXXX")"
+trap 'rm -rf "${STAGING_DIR}"' EXIT
+
+cp -R "${OUT_DIR}/." "${STAGING_DIR}/"
+touch "${STAGING_DIR}/.gitkeep"
+
+if [[ ! -f "${STAGING_DIR}/index.html" ]]; then
+  echo "[sync-web-bundle] Error: staged index.html missing." >&2
+  exit 1
+fi
+
+if [[ ! -d "${STAGING_DIR}/_next/static" ]]; then
+  echo "[sync-web-bundle] Error: staged _next/static missing." >&2
+  exit 1
+fi
+
+WOFF2_COUNT="$(find "${STAGING_DIR}" -type f -name '*.woff2' | wc -l | tr -d ' ')"
+if [[ "${WOFF2_COUNT}" -eq 0 ]]; then
+  echo "[sync-web-bundle] Error: expected KaTeX .woff2 font assets in static bundle, found 0." >&2
+  exit 1
+fi
+
 mkdir -p "${DEST_DIR}"
 find "${DEST_DIR}" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' -exec rm -rf {} +
-cp -R "${OUT_DIR}/." "${DEST_DIR}/"
+cp -R "${STAGING_DIR}/." "${DEST_DIR}/"
 touch "${DEST_DIR}/.gitkeep"
 
-if [[ ! -f "${DEST_DIR}/index.html" ]]; then
-  echo "[sync-web-bundle] Error: ${DEST_DIR}/index.html missing after sync." >&2
-  exit 1
-fi
-
-if [[ ! -d "${DEST_DIR}/_next/static" ]]; then
-  echo "[sync-web-bundle] Error: ${DEST_DIR}/_next/static missing after sync." >&2
-  exit 1
-fi
-
 FILE_COUNT="$(find "${DEST_DIR}" -type f ! -name '.gitkeep' | wc -l | tr -d ' ')"
-WOFF2_COUNT="$(find "${DEST_DIR}" -type f -name '*.woff2' | wc -l | tr -d ' ')"
 
 echo "[sync-web-bundle] Synced ${FILE_COUNT} files into ${DEST_DIR}"
 echo "[sync-web-bundle] Verified: index.html=present, _next/static=present, woff2_fonts=${WOFF2_COUNT}"

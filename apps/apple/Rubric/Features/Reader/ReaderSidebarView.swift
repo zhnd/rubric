@@ -223,6 +223,27 @@ private extension OutlineItem {
     }
 }
 
+private final class SidebarThumbnailCache: @unchecked Sendable {
+    static let shared = SidebarThumbnailCache()
+    private let cache = NSCache<NSString, NSImage>()
+
+    private init() {
+        cache.countLimit = 240
+    }
+
+    func cached(forKey key: String) -> NSImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: NSImage, forKey key: String) {
+        cache.setObject(image, forKey: key as NSString)
+    }
+}
+
+private struct SendablePDFPageBox: @unchecked Sendable {
+    let page: PDFPage
+}
+
 private struct PDFThumbnailTile: View {
     let document: PDFDocument
     let pageIndex: Int
@@ -231,6 +252,10 @@ private struct PDFThumbnailTile: View {
     let onSelect: () -> Void
 
     @State private var thumbnailImage: NSImage?
+
+    private var cacheKey: String {
+        "\(ObjectIdentifier(document).hashValue)-\(pageIndex)"
+    }
 
     var body: some View {
         Button(action: onSelect) {
@@ -267,10 +292,21 @@ private struct PDFThumbnailTile: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.plain)
-        .task(id: pageIndex) {
-            if thumbnailImage == nil, let page = document.page(at: pageIndex) {
-                thumbnailImage = page.thumbnail(of: CGSize(width: 320, height: 420), for: .cropBox)
+        .task(id: cacheKey) {
+            if let cached = SidebarThumbnailCache.shared.cached(forKey: cacheKey) {
+                thumbnailImage = cached
+                return
             }
+            guard let page = document.page(at: pageIndex) else { return }
+            let box = SendablePDFPageBox(page: page)
+            let key = cacheKey
+            let rendered: NSImage? = await Task.detached(priority: .utility) {
+                guard !Task.isCancelled else { return nil }
+                return box.page.thumbnail(of: CGSize(width: 320, height: 420), for: .cropBox)
+            }.value
+            guard !Task.isCancelled, let rendered else { return }
+            SidebarThumbnailCache.shared.store(rendered, forKey: key)
+            thumbnailImage = rendered
         }
     }
 }

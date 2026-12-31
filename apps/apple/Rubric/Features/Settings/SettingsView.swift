@@ -1,9 +1,13 @@
+import OSLog
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct SettingsView: View {
+    private static let logger = Logger(subsystem: "dev.rubric.app", category: "SettingsView")
+
     @Bindable var settings: RubricSettingsStore
     @State private var isPickingAgyBinary = false
+    @State private var pickerErrorMessage: String?
 
     private var isAgyBinaryExecutable: Bool {
         let trimmed = settings.agyBinaryPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -27,9 +31,9 @@ struct SettingsView: View {
                     Circle()
                         .fill(isAgyBinaryExecutable ? Color.green : Color.orange)
                         .frame(width: 8, height: 8)
-                    Text(isAgyBinaryExecutable ? "已检测到可执行文件" : "未检测到可执行文件，请检查路径")
+                    Text(pickerErrorMessage ?? (isAgyBinaryExecutable ? "已检测到可执行文件" : "未检测到可执行文件，请检查路径"))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(pickerErrorMessage != nil ? .orange : .secondary)
                 }
 
                 TextField("模型覆盖（可选，留空使用 agy 默认）", text: $settings.agyModel)
@@ -67,8 +71,15 @@ struct SettingsView: View {
             allowedContentTypes: [.unixExecutable, .item],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                settings.agyBinaryPath = url.path
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    settings.agyBinaryPath = url.path
+                    pickerErrorMessage = nil
+                }
+            case .failure(let error):
+                Self.logger.error("Failed selecting agy binary: \(error.localizedDescription, privacy: .public)")
+                pickerErrorMessage = "选择文件失败：\(error.localizedDescription)"
             }
         }
     }

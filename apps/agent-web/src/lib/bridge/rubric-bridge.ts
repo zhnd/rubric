@@ -35,8 +35,15 @@ export function createRubricBridge(): RubricBridge {
 }
 
 export function getRubricBridge(): RubricBridge {
+  if (typeof window === "undefined") {
+    return new MockRubricBridge();
+  }
   if (!cachedBridge) {
     cachedBridge = createRubricBridge();
   }
   return cachedBridge;
+}
+
+export function resetRubricBridgeForTesting(): void {
+  cachedBridge = null;
 }

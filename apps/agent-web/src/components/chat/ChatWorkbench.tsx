@@ -40,23 +40,21 @@ export function ChatWorkbench() {
     onContextIdChange: session.setContextId,
   });
 
+  const { sendPrompt } = chat;
+  const { pendingQuote, setPendingQuote } = session;
+
   const handleSendPrompt = useCallback(
-    async (explicitPrompt?: string) => {
+    (explicitPrompt?: string) => {
       const rawText = explicitPrompt ?? inputValue;
-      const attachedQuote = session.pendingQuote;
-      if (explicitPrompt === undefined) {
-        setInputValue("");
-      }
-      session.setPendingQuote(null);
-      const started = await chat.sendPrompt(rawText, attachedQuote);
-      if (!started) {
+      const attachedQuote = pendingQuote;
+      void sendPrompt(rawText, attachedQuote, () => {
         if (explicitPrompt === undefined) {
-          setInputValue(rawText);
+          setInputValue("");
         }
-        session.setPendingQuote(attachedQuote);
-      }
+        setPendingQuote(null);
+      });
     },
-    [chat, inputValue, session]
+    [inputValue, pendingQuote, sendPrompt, setPendingQuote]
   );
 
   return (
@@ -77,11 +75,13 @@ export function ChatWorkbench() {
       <MessageList
         messages={chat.messages}
         docMeta={session.docMeta}
+        isStreaming={chat.isStreaming}
+        isReady={chat.connectionState === "ready"}
         onJumpToPage={session.jumpToPage}
         onJumpToQuote={session.jumpToQuote}
         onOpenExternalURL={session.openExternalURL}
         onPickSuggestion={(prompt) => {
-          void handleSendPrompt(prompt);
+          handleSendPrompt(prompt);
         }}
       />
 

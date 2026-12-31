@@ -75,6 +75,40 @@ export function createPdfContextDataPart(
   };
 }
 
+export interface JsonRpcRequestMeta {
+  id: string | number | null | undefined;
+  method: string | null;
+  params: Record<string, unknown> | null;
+}
+
+/**
+ * Safely parses JSON-RPC 2.0 request envelope metadata (`id`, `method`, `params`)
+ * without throwing on malformed JSON.
+ */
+export function parseJsonRpcRequestMeta(
+  rawBody: string | undefined
+): JsonRpcRequestMeta {
+  if (rawBody === undefined) {
+    return { id: undefined, method: null, params: null };
+  }
+  try {
+    const parsed: unknown = JSON.parse(rawBody);
+    if (!isPlainObject(parsed)) {
+      return { id: undefined, method: null, params: null };
+    }
+    const rawId = parsed.id;
+    const id =
+      typeof rawId === "string" || typeof rawId === "number" || rawId === null
+        ? rawId
+        : undefined;
+    const method = typeof parsed.method === "string" ? parsed.method : null;
+    const params = isPlainObject(parsed.params) ? parsed.params : null;
+    return { id, method, params };
+  } catch {
+    return { id: undefined, method: null, params: null };
+  }
+}
+
 export interface CitationMatch {
   raw: string;
   page: number;
@@ -97,7 +131,7 @@ export function parsePageCitations(text: string): CitationMatch[] {
     const pageToken = match[1];
     if (pageToken !== undefined) {
       const page = Number.parseInt(pageToken, 10);
-      if (Number.isInteger(page) && page >= 1) {
+      if (Number.isSafeInteger(page) && page >= 1) {
         matches.push({
           raw,
           page,

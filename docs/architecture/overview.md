@@ -28,7 +28,7 @@ Apple 在 WWDC 2025（macOS 26）引入了原生 SwiftUI `WebView` / `@Observabl
 ### 2.2 Apple HIG 与 macOS 桌面级设计规范
 - **三段式自适应布局**：`NavigationSplitView`（左侧文库/目录大纲/缩略图）+ 中间 Edge-to-Edge `PDFView` 阅读画布 + 右侧 `.inspector(isPresented:)`（Agent 对话 WebView）。在 macOS 26 上自动继承系统 **Liquid Glass** 悬浮材质。
 - **内容与控制层分离**：绝不对 PDF 纸张画布叠加毛玻璃或重背景装饰，所有系统材质仅用于工具栏、侧栏、检查器和悬浮操作条。
-- **单窗口专注阅读与快捷键**：主场景使用单 `WindowGroup("Rubric")` + `RootWorkspaceView` 在同一窗口内无缝切换「文库 ↔ 阅读器」，顶部导航栏提供「返回文库」（`⌘L`），切换前自动刷盘批注并清理 `agy` 进程；内置 `⌘F`、`⌘+`/`⌘-`、`⌃⌘S`、`⌥⌘I`、`⌘T`、`⌘L` 等系统级快捷键（用户仍可通过 `⌘N` 按需新建独立窗口）。
+- **单窗口专注阅读、外部文件打开与窗口复用**：主场景使用单 `WindowGroup("Rubric", id: RubricSceneID.main)`（配置 `.handlesExternalEvents(matching: [])` 防止外部事件额外拉起空白窗口）+ `RootWorkspaceView` 在同一窗口内无缝切换「文库 ↔ 阅读器」，顶部导航栏提供「返回文库」（`⌘L`），切换前自动刷盘批注并清理 `agy` 进程；由 `RubricAppDelegate`（`application(_:open:)`）与 `ExternalDocumentRouter` 统一接管访达右键「打开方式」、双击 PDF 或拖入 Dock 图标事件——冷启动直接单窗口进入阅读器，已运行时优先聚焦已打开该文档的窗口或复用当前窗口切换文档，无存活窗口时按需唤起单窗口并打开目标 PDF；内置 `⌘F`、`⌘+`/`⌘-`、`⌃⌘S`、`⌥⌘I`、`⌘T`、`⌘L` 等系统级快捷键（用户仍可通过 `⌘N` 按需新建独立窗口）。
 - **无打断微交互**：选中 PDF 文本后在选区附近弹出轻量悬浮胶囊（`[ 查词 ] [ 翻译 ] [ 问 Agent ] [ 高亮 ] [ 复制 ]`），避免模态弹窗打断阅读流。
 
 ### 2.3 本地直接调用 `agy` 与 App Sandbox 约束
@@ -255,20 +255,22 @@ rubric/
 │   ├── apple/                          # macOS 原生 SwiftUI + AppKit 工程 (macOS 15+)
 │   │   ├── Rubric.xcodeproj/           # Xcode 16+ (objectVersion=77, PBXFileSystemSynchronizedRootGroup)
 │   │   ├── Rubric/
-│   │   │   ├── App/                    # RubricApp 入口、RootWorkspaceView、RubricDesignSurfaces、MenuBar Commands
+│   │   │   ├── App/                    # RubricApp 入口、RubricAppDelegate/ExternalDocumentRouter、RootWorkspaceView、WindowLifecycleObserver、RubricDesignSurfaces
+│   │   │   ├── Core/                   # FileHashing (SHA-256)、NSColor+RubricHex、ObserverTokenBag、RubricErrorBanner（跨模块公共底座）
+│   │   │   ├── Persistence/            # RubricModels (SwiftData 5 张表：DocumentRecord/BookmarkRecord/AnnotationRecord/TranslationCache/AgentEndpoint)
 │   │   │   ├── Features/
-│   │   │   │   ├── Library/            # LibraryModels, DocumentImporter, LibraryView
-│   │   │   │   ├── Reader/             # ReaderWorkspaceView, ReaderWindowCoordinator, ReaderDocumentSessionLoader, ReaderSearchController, ReaderToolbarContent, ReaderCommands, ReaderAuxiliaryViews, ReaderExportAndBookmarkServices, ReaderSidebarView, ReaderAnnotationsSidebarTab, PDFSearchOverlayView, AnnotationEditPopover, GoToPageSheet
+│   │   │   │   ├── Library/            # DocumentImporter, LibraryView, LibraryDocumentCard, LibraryPresentationModels, LibraryThumbnailCache, LibrarySidebarView
+│   │   │   │   ├── Reader/             # ReaderWorkspaceSession, ReaderWorkspaceView, ReaderWindowCoordinator, ReaderDocumentSessionLoader, ReaderSearchController, ReaderToolbarContent, ReaderCommands, ReaderAuxiliaryViews, ReaderExportAndBookmarkServices, ReaderSidebarView, ReaderAnnotationsSidebarTab, PDFSearchOverlayView, AnnotationEditPopover, GoToPageSheet
 │   │   │   │   ├── PDFEngine/          # RubricPDFView, RubricNSView(+ContextMenu), PDFNavigator(+TextAndOutline), PDFInteractionModels, PDFAnnotationModels/Engine/Controller(+MarkupResolution/+Persistence), PDFLineIntervalGeometry, PDFAtomicWriter, ReadingHistoryStack, AcademicTextCleaner, CoordinateMapper
-│   │   │   │   ├── Translation/        # TranslationCoordinator (+TranslationCacheStoring), DictionaryLookupService (+DictionaryLookupServing), Popover/Bar
-│   │   │   │   └── Settings/           # SettingsView (agy 路径/模型/Effort/--no-server、翻译语种)
-│   │   │   ├── HybridBridge/           # WebViewHost (+PDFBridgeServing/+A2ABridgeRouting), LocalSchemeHandler, BridgeModels, AgyNDJSONParser, AgyProcessExecutor, A2ALocalAgyAdapter(+Execution/+ProtocolHelpers)
+│   │   │   │   ├── Translation/        # TranslationLanguageDetector (+TranslationCacheStoring), TranslationCoordinator, DictionaryDefinitionParser, DictionaryLookupService (+DictionaryLookupServing), TranslationPopoverView, SelectionFloatingBar
+│   │   │   │   └── Settings/           # RubricSettingsStore, SettingsView (agy 路径/模型/Effort/--no-server、翻译语种)
+│   │   │   ├── HybridBridge/           # WebBridgeController (+PDFBridgeServing/+A2ABridgeRouting), WebViewHost, LocalSchemeHandler, BridgeModels, AgyNDJSONParser, AgyProcessExecutor (+ActiveAgyProcessRegistry), A2ALocalAgyAdapter(+Execution/+ProtocolHelpers)
 │   │   │   ├── Rubric.entitlements     # Non-Sandboxed (app-sandbox = false)
 │   │   │   ├── Info-Debug.plist        # Debug ATS NSAllowsLocalNetworking
 │   │   │   └── Info-Release.plist
 │   │   ├── RubricResources/
 │   │   │   └── web-bundle/             # sync-web-bundle.sh 同步目标 (作为 folder 引用打包进 App Resources)
-│   │   └── RubricTests/                # XCTest 单元测试（AcademicTextCleaner, CoordinateMapper, A2A/NDJSON, 合成双栏 PDF, WebBridgeController RPC, TranslationCoordinator, ReaderSearchController, ReaderDocumentSessionLoader, RubricSettingsStore）
+│   │   └── RubricTests/                # XCTest + Swift Testing 单元测试（TestFixtures, AcademicTextCleaner, CoordinateMapper, A2A/NDJSON, AgyProcessExecutor, LocalSchemeHandler, DocumentImporter, ReaderExportAndBookmarkServices, 合成双栏 PDF, WebBridgeController RPC, TranslationCoordinator, ReaderSearchController, ReaderDocumentSessionLoader, RubricSettingsStore, ExternalDocumentRouter）
 │   └── agent-web/                      # Next.js CLI + shadcn/ui 前端工程
 │       ├── next.config.ts              # 生产态 output: 'export' + unoptimized images
 │       ├── components.json             # shadcn/ui 配置
@@ -276,7 +278,7 @@ rubric/
 │           ├── app/                    # App Router 入口
 │           ├── components/
 │           │   ├── ui/                 # shadcn/ui CLI 托管原语（只读，禁止手改）
-│           │   └── chat/               # ChatWorkbench, chat-reducer, use-bridge-session, use-agent-chat, AgentHeader, QuoteContextChip, MarkdownMessage 等
+│           │   └── chat/               # ChatWorkbench, chat-reducer, session-transitions, use-bridge-session, use-agent-chat, AgentHeader, QuoteContextChip, MarkdownMessage (remark-gfm + KaTeX) 等
 │           └── lib/
 │               ├── bridge/             # Facade (rubric-bridge) + types, event-bus, webkit-bridge, mock-bridge
 │               └── a2a/                # @a2a-js/sdk@1.3.0 ClientFactory + createBridgeFetch Adapter

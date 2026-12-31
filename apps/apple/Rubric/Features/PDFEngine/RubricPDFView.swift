@@ -39,7 +39,6 @@ struct RubricPDFView: NSViewRepresentable {
         navigator.attach(pdfView: nsView)
         if let document, nsView.document !== document {
             nsView.document = document
-            navigator.document = document
             nsView.applyPaperTheme(navigator.paperTheme)
         }
         nsView.continuousMarkupTool = navigator.markupTool
@@ -48,8 +47,28 @@ struct RubricPDFView: NSViewRepresentable {
         nsView.applyPaperTheme(navigator.paperTheme)
     }
 
+    static func dismantleNSView(_ nsView: RubricNSView, coordinator: Coordinator) {
+        coordinator.stopObserving()
+        nsView.onContextAction = nil
+        nsView.onAnnotationContextAction = nil
+        nsView.onBlankContextAction = nil
+        nsView.isCurrentPageBookmarkedProvider = nil
+        nsView.selectionHasOverlappingMarkup = nil
+        nsView.onPlainDragStateChanged = nil
+        nsView.onCtrlTranslateSelection = nil
+        nsView.onCtrlHoverWord = nil
+        nsView.onPointerDismissTransientUI = nil
+        nsView.onContinuousSelectionMarkup = nil
+        nsView.onContinuousNotePlacement = nil
+        nsView.onAnnotationClicked = nil
+        nsView.customUndoManager = nil
+        nsView.document = nil
+        coordinator.detach(pdfView: nsView)
+    }
+
     private func wireCallbacks(on pdfView: RubricNSView) {
-        pdfView.onContextAction = { action in
+        pdfView.onContextAction = { [weak pdfView] action in
+            guard let pdfView else { return }
             navigator.refreshSelectionContext(from: pdfView)
             if let selection = navigator.selectionContext {
                 onAction(action, selection)
@@ -61,21 +80,23 @@ struct RubricPDFView: NSViewRepresentable {
         pdfView.selectionHasOverlappingMarkup = { selection in
             navigator.annotationController.hasTextMarkupOverlapping(selection)
         }
-        pdfView.onPlainDragStateChanged = { isDragging in
+        pdfView.onPlainDragStateChanged = { [weak pdfView] isDragging in
             if isDragging {
                 navigator.selectionContext = nil
-            } else {
+            } else if let pdfView {
                 navigator.refreshSelectionContext(from: pdfView)
             }
         }
-        pdfView.onCtrlTranslateSelection = { selection in
+        pdfView.onCtrlTranslateSelection = { [weak pdfView] selection in
+            guard let pdfView else { return }
             if let context = navigator.buildSelectionContext(from: selection, in: pdfView) {
                 navigator.selectionContext = context
                 navigator.clearCtrlHoverHighlight()
                 onCtrlTranslate(context, false)
             }
         }
-        pdfView.onCtrlHoverWord = { selection in
+        pdfView.onCtrlHoverWord = { [weak pdfView] selection in
+            guard let pdfView else { return }
             if let context = navigator.buildSelectionContext(from: selection, in: pdfView) {
                 navigator.showCtrlHoverHighlight(page: context.page, rects: context.pageRects)
                 onCtrlTranslate(context, true)
@@ -93,11 +114,22 @@ struct RubricPDFView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject {
         private let navigator: PDFNavigator
-        private let observerBag = PDFObserverBag()
+        private let observerBag = ObserverTokenBag()
 
         init(navigator: PDFNavigator) {
             self.navigator = navigator
             super.init()
+        }
+
+        func stopObserving() {
+            observerBag.removeAll()
+            observerBag.replaceDebounceTask(nil)
+        }
+
+        func detach(pdfView: RubricNSView) {
+            if navigator.pdfView === pdfView {
+                navigator.pdfView = nil
+            }
         }
 
         func observe(pdfView: RubricNSView) {
@@ -138,7 +170,7 @@ struct RubricPDFView: NSViewRepresentable {
                 }
             }
 
-            observerBag.setTokens([selToken, pageToken, scaleToken])
+            observerBag.replace(with: [selToken, pageToken, scaleToken])
         }
 
         private func scheduleSelectionRefresh(for pdfView: RubricNSView) {
@@ -156,43 +188,6 @@ struct RubricPDFView: NSViewRepresentable {
                 self.navigator.refreshSelectionContext(from: pdfView)
             }
             observerBag.replaceDebounceTask(task)
-        }
-    }
-}
-
-private final class PDFObserverBag: @unchecked Sendable {
-    private let lock = NSLock()
-    private var tokens: [NSObjectProtocol] = []
-    private var debounceTask: Task<Void, Never>?
-
-    func setTokens(_ newTokens: [NSObjectProtocol]) {
-        lock.lock()
-        let old = tokens
-        tokens = newTokens
-        lock.unlock()
-        for token in old {
-            NotificationCenter.default.removeObserver(token)
-        }
-    }
-
-    func replaceDebounceTask(_ task: Task<Void, Never>) {
-        lock.lock()
-        let old = debounceTask
-        debounceTask = task
-        lock.unlock()
-        old?.cancel()
-    }
-
-    deinit {
-        lock.lock()
-        let currentTokens = tokens
-        let currentTask = debounceTask
-        tokens = []
-        debounceTask = nil
-        lock.unlock()
-        currentTask?.cancel()
-        for token in currentTokens {
-            NotificationCenter.default.removeObserver(token)
         }
     }
 }

@@ -7,16 +7,22 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
     private static let logger = Logger(subsystem: "dev.rubric.app", category: "LocalSchemeHandler")
 
     private let bundleRootURL: URL?
+    private var activeTaskIDs = Set<ObjectIdentifier>()
     private var stoppedTaskIDs = Set<ObjectIdentifier>()
 
     init(bundleRootURL: URL? = Bundle.main.resourceURL?.appendingPathComponent("web-bundle", isDirectory: true)) {
-        self.bundleRootURL = bundleRootURL?.standardizedFileURL
+        self.bundleRootURL = bundleRootURL?.resolvingSymlinksInPath().standardizedFileURL
         super.init()
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
+        activeTaskIDs.insert(taskID)
         stoppedTaskIDs.remove(taskID)
+        defer {
+            activeTaskIDs.remove(taskID)
+            stoppedTaskIDs.remove(taskID)
+        }
 
         guard let requestURL = urlSchemeTask.request.url else {
             finishWithError(urlSchemeTask, taskID: taskID, code: URLError.badURL.rawValue, message: "Missing URL")
@@ -70,11 +76,13 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
         let taskID = ObjectIdentifier(urlSchemeTask)
-        stoppedTaskIDs.insert(taskID)
+        if activeTaskIDs.contains(taskID) {
+            stoppedTaskIDs.insert(taskID)
+        }
     }
 
     nonisolated static func resolveBundleFileURL(requestURL: URL, bundleRootURL: URL) -> URL? {
-        let root = bundleRootURL.standardizedFileURL
+        let root = bundleRootURL.resolvingSymlinksInPath().standardizedFileURL
         let rootPathWithSlash = root.path.hasSuffix("/") ? root.path : root.path + "/"
 
         var rawPath = requestURL.path
@@ -90,29 +98,27 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
             return nil
         }
 
+        func validatedExistingFile(_ url: URL) -> URL? {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.path.hasPrefix(rootPathWithSlash) else { return nil }
+            return resolved
+        }
+
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir) {
             if isDir.boolValue {
-                let indexCandidate = candidate.appendingPathComponent("index.html").standardizedFileURL
-                guard indexCandidate.path.hasPrefix(rootPathWithSlash),
-                      FileManager.default.fileExists(atPath: indexCandidate.path) else {
-                    return nil
-                }
-                return indexCandidate
+                return validatedExistingFile(candidate.appendingPathComponent("index.html").standardizedFileURL)
             }
-            return candidate
+            return validatedExistingFile(candidate)
         }
 
         // Next.js static export clean-route fallback (e.g. /chat -> /chat.html or /chat/index.html)
         if candidate.pathExtension.isEmpty {
-            let htmlCandidate = candidate.appendingPathExtension("html").standardizedFileURL
-            if htmlCandidate.path.hasPrefix(rootPathWithSlash),
-               FileManager.default.fileExists(atPath: htmlCandidate.path) {
+            if let htmlCandidate = validatedExistingFile(candidate.appendingPathExtension("html").standardizedFileURL) {
                 return htmlCandidate
             }
-            let dirIndexCandidate = candidate.appendingPathComponent("index.html").standardizedFileURL
-            if dirIndexCandidate.path.hasPrefix(rootPathWithSlash),
-               FileManager.default.fileExists(atPath: dirIndexCandidate.path) {
+            if let dirIndexCandidate = validatedExistingFile(candidate.appendingPathComponent("index.html").standardizedFileURL) {
                 return dirIndexCandidate
             }
         }

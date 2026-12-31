@@ -1,6 +1,7 @@
 import {
+  RUBRIC_A2A_VIRTUAL_BASE_URL,
   RUBRIC_LOCAL_AGENT_ID,
-  isPlainObject,
+  parseJsonRpcRequestMeta,
 } from "@rubric/bridge-schema";
 import { type RubricBridge } from "../bridge/rubric-bridge.ts";
 import { createUniqueId } from "../id.ts";
@@ -14,6 +15,8 @@ const STREAMING_RPC_METHODS = new Set<string>([
   "SendStreamingMessage",
   "SubscribeToTask",
 ]);
+
+const NULL_BODY_HTTP_STATUSES = new Set<number>([204, 205, 304]);
 
 function createAbortError(): Error {
   if (typeof DOMException !== "undefined") {
@@ -61,30 +64,6 @@ async function resolveBodyText(
   return undefined;
 }
 
-function parseJsonRpcRequestMeta(body: string | undefined): {
-  method: string | null;
-  requestId: string | number | null | undefined;
-} {
-  if (body === undefined) {
-    return { method: null, requestId: undefined };
-  }
-  try {
-    const parsed: unknown = JSON.parse(body);
-    if (!isPlainObject(parsed)) {
-      return { method: null, requestId: undefined };
-    }
-    const method = typeof parsed.method === "string" ? parsed.method : null;
-    const rawId = parsed.id;
-    const requestId =
-      typeof rawId === "string" || typeof rawId === "number" || rawId === null
-        ? rawId
-        : undefined;
-    return { method, requestId };
-  } catch {
-    return { method: null, requestId: undefined };
-  }
-}
-
 function formatSseFrame(payload: string): string {
   const trimmed = payload.trimEnd();
   if (
@@ -119,7 +98,7 @@ export function createBridgeFetch(
         : input instanceof URL
           ? input.toString()
           : input.url;
-    const parsedUrl = new URL(rawUrl, "https://rubric-a2a.local");
+    const parsedUrl = new URL(rawUrl, RUBRIC_A2A_VIRTUAL_BASE_URL);
     const path = `${parsedUrl.pathname}${parsedUrl.search}`;
 
     const rawMethod = (
@@ -136,7 +115,7 @@ export function createBridgeFetch(
     const rpcMeta =
       rawMethod === "POST"
         ? parseJsonRpcRequestMeta(body)
-        : { method: null, requestId: undefined };
+        : { id: undefined, method: null, params: null };
 
     if (
       rawMethod === "POST" &&
@@ -192,6 +171,17 @@ export function createBridgeFetch(
         },
       });
 
+      const enqueueSafely = (chunk: Uint8Array): void => {
+        if (closed) {
+          return;
+        }
+        try {
+          streamController?.enqueue(chunk);
+        } catch {
+          closeStreamCleanly();
+        }
+      };
+
       unsubscribe = bridge.subscribe("a2a.streamEvent", (event) => {
         if (event.streamId !== streamId || closed) {
           return;
@@ -200,7 +190,7 @@ export function createBridgeFetch(
         if (event.kind === "data") {
           if (event.payload !== undefined && event.payload.length > 0) {
             const sseText = formatSseFrame(event.payload);
-            streamController?.enqueue(encoder.encode(sseText));
+            enqueueSafely(encoder.encode(sseText));
           }
           return;
         }
@@ -212,21 +202,25 @@ export function createBridgeFetch(
 
         if (event.kind === "error") {
           const message = event.message ?? "A2A stream execution failed";
-          if (rpcMeta.requestId !== undefined) {
+          if (rpcMeta.id !== undefined) {
             const errorFrame = `data: ${JSON.stringify({
               jsonrpc: "2.0",
-              id: rpcMeta.requestId,
+              id: rpcMeta.id,
               error: {
                 code: -32000,
                 message,
               },
             })}\n\n`;
-            streamController?.enqueue(encoder.encode(errorFrame));
+            enqueueSafely(encoder.encode(errorFrame));
             closeStreamCleanly();
           } else {
             closed = true;
             cleanup();
-            streamController?.error(new Error(message));
+            try {
+              streamController?.error(new Error(message));
+            } catch {
+              // Stream may already be errored or closed
+            }
           }
         }
       });
@@ -265,7 +259,9 @@ export function createBridgeFetch(
       }
 
       if (signal?.aborted) {
-        handleAbort();
+        closeStreamCleanly();
+        void bridge.invoke("a2a.streamCancel", { streamId }).catch(() => {});
+        throw createAbortError();
       }
 
       return new Response(stream, {
@@ -290,8 +286,16 @@ export function createBridgeFetch(
       throw createAbortError();
     }
 
-    return new Response(fetchResult.body, {
-      status: fetchResult.status,
+    const safeStatus =
+      fetchResult.status >= 200 && fetchResult.status <= 599
+        ? fetchResult.status
+        : 502;
+    const responseBody = NULL_BODY_HTTP_STATUSES.has(safeStatus)
+      ? null
+      : fetchResult.body;
+
+    return new Response(responseBody, {
+      status: safeStatus,
       headers: fetchResult.headers,
     });
   };

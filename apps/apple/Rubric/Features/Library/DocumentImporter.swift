@@ -10,6 +10,7 @@ enum DocumentImportError: LocalizedError, Sendable {
     case unreadablePDF(String)
     case emptyDocument(String)
     case fileMissing(lastKnownPath: String)
+    case duplicateDocument(existingTitle: String)
     case persistenceFailed(String)
 
     var errorDescription: String? {
@@ -24,17 +25,40 @@ enum DocumentImportError: LocalizedError, Sendable {
             return "PDF document contains zero pages: \(path)"
         case .fileMissing(let lastKnownPath):
             return "Original PDF file could not be found (\(lastKnownPath)). Please relocate it."
+        case .duplicateDocument(let existingTitle):
+            return "所选 PDF 已存在于文库中（\(existingTitle)），无需重复重新定位。"
         case .persistenceFailed(let message):
             return "Failed to save document metadata: \(message)"
         }
     }
 }
 
+private struct PreparedPDFImportMetadata: Sendable {
+    let standardizedURL: URL
+    let bookmarkData: Data
+    let fileHash: String
+    let pageCount: Int
+    let title: String
+    let author: String
+}
+
 @MainActor
 struct DocumentImporter {
-    private static let logger = Logger(subsystem: "dev.rubric.app", category: "DocumentImporter")
+    nonisolated private static let logger = Logger(subsystem: "dev.rubric.app", category: "DocumentImporter")
 
     static func importDocument(from url: URL, modelContext: ModelContext) throws -> DocumentRecord {
+        let prepared = try prepareImportMetadata(from: url)
+        return try upsertDocumentRecord(from: prepared, modelContext: modelContext)
+    }
+
+    static func importDocumentAsync(from url: URL, modelContext: ModelContext) async throws -> DocumentRecord {
+        let prepared = try await Task.detached(priority: .userInitiated) {
+            try Self.prepareImportMetadata(from: url)
+        }.value
+        return try upsertDocumentRecord(from: prepared, modelContext: modelContext)
+    }
+
+    private nonisolated static func prepareImportMetadata(from url: URL) throws -> PreparedPDFImportMetadata {
         guard url.isFileURL else {
             throw DocumentImportError.invalidFileURL(url)
         }
@@ -58,20 +82,6 @@ struct DocumentImporter {
             relativeTo: nil
         )
 
-        let existingDescriptor = FetchDescriptor<DocumentRecord>(
-            predicate: #Predicate { $0.fileHash == hash }
-        )
-        let existingRecords = try modelContext.fetch(existingDescriptor)
-        if let existing = existingRecords.first {
-            existing.fileURLString = standardizedURL.absoluteString
-            existing.bookmarkData = bookmark
-            existing.pageCount = pdfDocument.pageCount
-            existing.lastOpenedAt = .now
-            try modelContext.save()
-            logger.info("Updated existing DocumentRecord \(existing.id.uuidString, privacy: .public)")
-            return existing
-        }
-
         let attrs = pdfDocument.documentAttributes
         let rawTitle = (attrs?[PDFDocumentAttribute.titleAttribute] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,13 +91,42 @@ struct DocumentImporter {
         let author = (attrs?[PDFDocumentAttribute.authorAttribute] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
-        let record = DocumentRecord(
-            title: title,
-            author: author,
-            fileURLString: standardizedURL.absoluteString,
+        return PreparedPDFImportMetadata(
+            standardizedURL: standardizedURL,
             bookmarkData: bookmark,
             fileHash: hash,
             pageCount: pdfDocument.pageCount,
+            title: title,
+            author: author
+        )
+    }
+
+    private static func upsertDocumentRecord(
+        from prepared: PreparedPDFImportMetadata,
+        modelContext: ModelContext
+    ) throws -> DocumentRecord {
+        let hash = prepared.fileHash
+        let existingDescriptor = FetchDescriptor<DocumentRecord>(
+            predicate: #Predicate { $0.fileHash == hash }
+        )
+        let existingRecords = try modelContext.fetch(existingDescriptor)
+        if let existing = existingRecords.first {
+            existing.fileURLString = prepared.standardizedURL.absoluteString
+            existing.bookmarkData = prepared.bookmarkData
+            existing.pageCount = prepared.pageCount
+            existing.lastOpenedAt = .now
+            try modelContext.save()
+            logger.info("Updated existing DocumentRecord \(existing.id.uuidString, privacy: .public)")
+            return existing
+        }
+
+        let record = DocumentRecord(
+            title: prepared.title,
+            author: prepared.author,
+            fileURLString: prepared.standardizedURL.absoluteString,
+            bookmarkData: prepared.bookmarkData,
+            fileHash: prepared.fileHash,
+            pageCount: prepared.pageCount,
             lastPageIndex: 0,
             lastScaleFactor: 1.0,
             lastOpenedAt: .now,
@@ -95,7 +134,7 @@ struct DocumentImporter {
         )
         modelContext.insert(record)
         try modelContext.save()
-        logger.info("Imported new DocumentRecord \(record.id.uuidString, privacy: .public) pages=\(pdfDocument.pageCount)")
+        logger.info("Imported new DocumentRecord \(record.id.uuidString, privacy: .public) pages=\(prepared.pageCount)")
         return record
     }
 
@@ -169,6 +208,15 @@ struct DocumentImporter {
             throw DocumentImportError.unreadablePDF(standardizedURL.path)
         }
 
+        let newHash = try computeSHA256(for: standardizedURL)
+        let currentRecordID = record.id
+        let collisionDescriptor = FetchDescriptor<DocumentRecord>(
+            predicate: #Predicate { $0.fileHash == newHash && $0.id != currentRecordID }
+        )
+        if let existing = try modelContext.fetch(collisionDescriptor).first {
+            throw DocumentImportError.duplicateDocument(existingTitle: existing.title)
+        }
+
         let bookmark = try standardizedURL.bookmarkData(
             options: [],
             includingResourceValuesForKeys: nil,
@@ -177,29 +225,13 @@ struct DocumentImporter {
         record.fileURLString = standardizedURL.absoluteString
         record.bookmarkData = bookmark
         record.pageCount = pdfDoc.pageCount
-        record.fileHash = try computeSHA256(for: standardizedURL)
+        record.fileHash = newHash
         try modelContext.save()
         logger.info("Relocated DocumentRecord \(record.id.uuidString, privacy: .public) to \(standardizedURL.path, privacy: .public)")
         return standardizedURL
     }
 
     nonisolated static func computeSHA256(for url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer {
-            do {
-                try handle.close()
-            } catch {
-                // Closing read-only handle failure is non-fatal after digest calculation.
-            }
-        }
-        var hasher = SHA256()
-        let chunkSize = 64 * 1024
-        while true {
-            let data = try handle.read(upToCount: chunkSize) ?? Data()
-            if data.isEmpty { break }
-            hasher.update(data: data)
-        }
-        let digest = hasher.finalize()
-        return digest.map { String(format: "%02x", $0) }.joined()
+        try FileHashing.computeSHA256(for: url)
     }
 }

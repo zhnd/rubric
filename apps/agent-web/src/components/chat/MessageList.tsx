@@ -22,6 +22,8 @@ import type { ChatMessage } from "./types";
 interface MessageListProps {
   messages: ChatMessage[];
   docMeta: DocumentMetadata | null;
+  isStreaming: boolean;
+  isReady: boolean;
   onJumpToPage: (page: number) => void;
   onJumpToQuote: (quote: ContextAttachQuotePayload) => void;
   onOpenExternalURL: (url: string) => void;
@@ -49,31 +51,78 @@ const STARTER_PROMPTS = [
 export function MessageList({
   messages,
   docMeta,
+  isStreaming,
+  isReady,
   onJumpToPage,
   onJumpToQuote,
   onOpenExternalURL,
   onPickSuggestion,
 }: MessageListProps) {
+  const scrollRootRef = useRef<HTMLDivElement | null>(null);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
+  const isPinnedToBottomRef = useRef(true);
+  const copyTimerRef = useRef<number | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
-    bottomAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages]);
+    const viewport = scrollRootRef.current?.querySelector<HTMLElement>(
+      "[data-slot='scroll-area-viewport']"
+    );
+    if (!viewport) {
+      return;
+    }
+    const handleScroll = (): void => {
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+      isPinnedToBottomRef.current = distanceFromBottom <= 48;
+    };
+    viewport.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      viewport.removeEventListener("scroll", handleScroll);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isPinnedToBottomRef.current) {
+      return;
+    }
+    bottomAnchorRef.current?.scrollIntoView({
+      behavior: isStreaming ? "instant" : "smooth",
+      block: "end",
+    });
+  }, [isStreaming, messages]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleCopyMessage = (message: ChatMessage): void => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       return;
     }
-    void navigator.clipboard.writeText(message.content).then(() => {
-      setCopiedId(message.id);
-      window.setTimeout(() => {
-        setCopiedId((prev) => (prev === message.id ? null : prev));
-      }, 1400);
-    });
+    void navigator.clipboard
+      .writeText(message.content)
+      .then(() => {
+        setCopiedId(message.id);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          setCopiedId((prev) => (prev === message.id ? null : prev));
+        }, 1400);
+      })
+      .catch((error: unknown) => {
+        console.warn("[MessageList] Clipboard write failed:", error);
+      });
   };
 
   return (
+    <div ref={scrollRootRef} className="flex min-h-0 flex-1 flex-col">
     <ScrollArea className="min-h-0 flex-1">
       <div className="flex flex-col gap-4 px-3.5 py-3.5">
         {messages.length === 0 ? (
@@ -100,8 +149,9 @@ export function MessageList({
                     <button
                       key={item.label}
                       type="button"
+                      disabled={!isReady || isStreaming}
                       onClick={() => onPickSuggestion(item.prompt)}
-                      className="group flex w-full items-center justify-between gap-2.5 rounded-lg px-2 py-2 text-left text-[12.5px] text-foreground/85 transition-colors hover:bg-[var(--surface-hover)] hover:text-foreground"
+                      className="group flex w-full items-center justify-between gap-2.5 rounded-lg px-2 py-2 text-left text-[12.5px] text-foreground/85 transition-colors hover:bg-[var(--surface-hover)] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <Icon className="size-3.5 shrink-0 text-muted-foreground/80 transition-colors group-hover:text-foreground/80" />
@@ -158,25 +208,33 @@ export function MessageList({
                     onOpenExternalURL={onOpenExternalURL}
                   />
                 ) : message.status === "streaming" ? (
-                  <div className="flex items-center gap-2 py-1 text-[12px] text-muted-foreground">
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-2 py-1 text-[12px] text-muted-foreground"
+                  >
                     <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
                     <span>{message.statusText ?? "思考中…"}</span>
                   </div>
                 ) : null}
 
                 {message.status === "streaming" && message.content.length > 0 && (
-                  <div className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground">
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-center gap-1.5 pt-0.5 text-[11px] text-muted-foreground"
+                  >
                     <Loader2 className="size-3 animate-spin" />
                     <span>{message.statusText ?? "正在生成…"}</span>
                   </div>
                 )}
 
                 {message.status === "completed" && message.content.length > 0 && (
-                  <div className="flex items-center gap-2 pt-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <div className="flex items-center gap-2 pt-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                     <button
                       type="button"
                       onClick={() => handleCopyMessage(message)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-[var(--surface-hover)] hover:text-foreground"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-[var(--surface-hover)] hover:text-foreground focus-visible:opacity-100"
                     >
                       {copiedId === message.id ? (
                         <>
@@ -194,13 +252,19 @@ export function MessageList({
                 )}
 
                 {message.status === "canceled" && (
-                  <div className="pt-0.5 text-[11px] text-muted-foreground/80">
+                  <div
+                    role="status"
+                    className="pt-0.5 text-[11px] text-muted-foreground/80"
+                  >
                     已停止生成
                   </div>
                 )}
 
                 {message.status === "error" && (
-                  <div className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/8 px-2.5 py-2 text-[12px] text-destructive">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/8 px-2.5 py-2 text-[12px] text-destructive"
+                  >
                     <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
                     <span className="break-words">
                       {message.errorMessage ?? "生成回复时出现错误。"}
@@ -214,5 +278,6 @@ export function MessageList({
         <div ref={bottomAnchorRef} />
       </div>
     </ScrollArea>
+    </div>
   );
 }

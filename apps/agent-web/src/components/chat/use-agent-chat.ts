@@ -40,7 +40,8 @@ export interface AgentChatController {
   agentCard: AgentCard | null;
   sendPrompt: (
     rawInput: string,
-    attachedQuote: ContextAttachQuotePayload | null
+    attachedQuote: ContextAttachQuotePayload | null,
+    onAccepted?: () => void
   ) => Promise<boolean>;
   stopGeneration: () => void;
   refreshAgent: () => void;
@@ -62,65 +63,24 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
     chatSessionReducer,
     INITIAL_CHAT_SESSION_STATE
   );
-  const [connectionState, setConnectionState] =
-    useState<ConnectionState>("connecting");
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [agentCard, setAgentCard] = useState<AgentCard | null>(null);
+  const [connectionSnapshot, setConnectionSnapshot] = useState<{
+    key: string;
+    state: "ready" | "error";
+    error: string | null;
+    agentCard: AgentCard | null;
+  } | null>(null);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const connectionRef = useRef<RubricA2AConnection | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeTaskIdRef = useRef<string | null>(null);
   const activeAssistantMessageIdRef = useRef<string | null>(null);
+  const isStreamingRef = useRef<boolean>(false);
+  const prevDocIdRef = useRef<string | null>(docMeta?.docId ?? null);
 
-  useEffect(() => {
-    if (!isBridgeInitialized || bootstrapError || !bridge) {
-      return;
-    }
+  const targetConnectionKey = `${activeAgentId}:${reconnectNonce}`;
 
-    let disposed = false;
-    void createRubricA2AClient({
-      bridge,
-      agentId: activeAgentId,
-    })
-      .then((connection) => {
-        if (disposed) {
-          return;
-        }
-        connectionRef.current = connection;
-        setAgentCard(connection.agentCard);
-        setConnectionError(null);
-        setConnectionState("ready");
-      })
-      .catch((error: unknown) => {
-        if (disposed) {
-          return;
-        }
-        connectionRef.current = null;
-        setConnectionState("error");
-        setConnectionError(
-          error instanceof Error ? error.message : "Failed to initialize A2A"
-        );
-      });
-
-    return () => {
-      disposed = true;
-    };
-  }, [
-    activeAgentId,
-    bootstrapError,
-    bridge,
-    isBridgeInitialized,
-    reconnectNonce,
-  ]);
-
-  useEffect(() => {
-    return () => {
-      abortControllerRef.current?.abort();
-    };
-  }, []);
-
-  const stopGeneration = useCallback(() => {
+  const abortActiveTurn = useCallback((dispatchCanceled: boolean) => {
     const taskId = activeTaskIdRef.current;
     const connection = connectionRef.current;
     const assistantMsgId = activeAssistantMessageIdRef.current;
@@ -135,20 +95,100 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
     abortControllerRef.current = null;
     activeTaskIdRef.current = null;
     activeAssistantMessageIdRef.current = null;
+    isStreamingRef.current = false;
 
-    dispatch({
-      type: "STREAM_CANCELED",
-      assistantMessageId: assistantMsgId,
-    });
+    if (dispatchCanceled) {
+      dispatch({
+        type: "STREAM_CANCELED",
+        assistantMessageId: assistantMsgId,
+      });
+    }
   }, []);
+
+  useEffect(() => {
+    if (!isBridgeInitialized || bootstrapError || !bridge) {
+      return;
+    }
+
+    abortActiveTurn(true);
+    connectionRef.current = null;
+
+    let disposed = false;
+    const activeKey = `${activeAgentId}:${reconnectNonce}`;
+    void createRubricA2AClient({
+      bridge,
+      agentId: activeAgentId,
+    })
+      .then((connection) => {
+        if (disposed) {
+          return;
+        }
+        connectionRef.current = connection;
+        setConnectionSnapshot({
+          key: activeKey,
+          state: "ready",
+          error: null,
+          agentCard: connection.agentCard,
+        });
+      })
+      .catch((error: unknown) => {
+        if (disposed) {
+          return;
+        }
+        connectionRef.current = null;
+        setConnectionSnapshot({
+          key: activeKey,
+          state: "error",
+          error:
+            error instanceof Error ? error.message : "Failed to initialize A2A",
+          agentCard: null,
+        });
+      });
+
+    return () => {
+      disposed = true;
+    };
+  }, [
+    abortActiveTurn,
+    activeAgentId,
+    bootstrapError,
+    bridge,
+    isBridgeInitialized,
+    reconnectNonce,
+  ]);
+
+  // Abort any in-flight stream and reset chat history when switching to a different PDF.
+  const currentDocId = docMeta?.docId ?? null;
+  useEffect(() => {
+    if (prevDocIdRef.current === currentDocId) {
+      return;
+    }
+    const hadPreviousDoc = prevDocIdRef.current !== null;
+    prevDocIdRef.current = currentDocId;
+    if (hadPreviousDoc) {
+      abortActiveTurn(false);
+      dispatch({ type: "CONVERSATION_CLEARED" });
+    }
+  }, [abortActiveTurn, currentDocId]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const stopGeneration = useCallback(() => {
+    abortActiveTurn(true);
+  }, [abortActiveTurn]);
 
   const sendPrompt = useCallback(
     async (
       rawInput: string,
-      attachedQuote: ContextAttachQuotePayload | null
+      attachedQuote: ContextAttachQuotePayload | null,
+      onAccepted?: () => void
     ): Promise<boolean> => {
       const connection = connectionRef.current;
-      if (!connection || sessionState.isStreaming) {
+      if (!connection || isStreamingRef.current) {
         return false;
       }
 
@@ -156,6 +196,10 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
       if (effectivePrompt.length === 0) {
         return false;
       }
+
+      const controller = new AbortController();
+      isStreamingRef.current = true;
+      abortControllerRef.current = controller;
 
       const userMessageId = createUniqueId("chat");
       const assistantMessageId = createUniqueId("chat");
@@ -177,17 +221,17 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
         statusText: "正在发送…",
       };
 
+      activeTaskIdRef.current = null;
+      activeAssistantMessageIdRef.current = assistantMessageId;
+
+      onAccepted?.();
       dispatch({
         type: "TURN_STARTED",
         userMessage,
         assistantMessage: assistantPlaceholder,
       });
 
-      activeTaskIdRef.current = null;
-      activeAssistantMessageIdRef.current = assistantMessageId;
-
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
+      const turnDocId = docMeta?.docId ?? null;
 
       try {
         const request = buildA2ASendMessageRequest({
@@ -200,15 +244,15 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
         for await (const event of connection.client.sendMessageStream(request, {
           signal: controller.signal,
         })) {
-          if (controller.signal.aborted) {
+          if (controller.signal.aborted || prevDocIdRef.current !== turnDocId) {
             break;
           }
 
           const delta = extractStreamResponseDelta(event);
-          if (delta.taskId) {
+          if (delta.taskId && abortControllerRef.current === controller) {
             activeTaskIdRef.current = delta.taskId;
           }
-          if (delta.contextId) {
+          if (delta.contextId && prevDocIdRef.current === turnDocId) {
             onContextIdChange(delta.contextId);
           }
 
@@ -219,7 +263,7 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
           });
         }
 
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && prevDocIdRef.current === turnDocId) {
           dispatch({
             type: "STREAM_FINISHED",
             assistantMessageId,
@@ -227,11 +271,13 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
         }
       } catch (error) {
         if (controller.signal.aborted) {
-          dispatch({
-            type: "STREAM_CANCELED",
-            assistantMessageId,
-          });
-        } else {
+          if (prevDocIdRef.current === turnDocId) {
+            dispatch({
+              type: "STREAM_CANCELED",
+              assistantMessageId,
+            });
+          }
+        } else if (prevDocIdRef.current === turnDocId) {
           const message =
             error instanceof Error ? error.message : "Unexpected A2A error";
           dispatch({
@@ -243,37 +289,40 @@ export function useAgentChat(options: UseAgentChatOptions): AgentChatController 
       } finally {
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
+          activeTaskIdRef.current = null;
+          activeAssistantMessageIdRef.current = null;
+          isStreamingRef.current = false;
         }
-        activeTaskIdRef.current = null;
-        activeAssistantMessageIdRef.current = null;
       }
 
       return true;
     },
-    [contextId, docMeta, onContextIdChange, sessionState.isStreaming]
+    [contextId, docMeta, onContextIdChange]
   );
 
   const refreshAgent = useCallback(() => {
     if (!bridge) {
       return;
     }
-    setConnectionState("connecting");
-    setConnectionError(null);
     setReconnectNonce((n) => n + 1);
   }, [bridge]);
 
   const clearConversation = useCallback(() => {
-    if (sessionState.isStreaming) {
+    if (isStreamingRef.current) {
       return;
     }
     dispatch({ type: "CONVERSATION_CLEARED" });
     onContextIdChange(createUniqueId("chat"));
-  }, [onContextIdChange, sessionState.isStreaming]);
+  }, [onContextIdChange]);
 
+  const matchedSnapshot =
+    connectionSnapshot?.key === targetConnectionKey ? connectionSnapshot : null;
   const effectiveConnectionState: ConnectionState = bootstrapError
     ? "error"
-    : connectionState;
-  const effectiveConnectionError = bootstrapError ?? connectionError;
+    : matchedSnapshot?.state ?? "connecting";
+  const effectiveConnectionError =
+    bootstrapError ?? matchedSnapshot?.error ?? null;
+  const agentCard = matchedSnapshot?.agentCard ?? null;
 
   return {
     messages: sessionState.messages,

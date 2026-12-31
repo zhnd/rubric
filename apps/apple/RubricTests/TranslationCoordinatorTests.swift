@@ -215,7 +215,7 @@ final class TranslationCoordinatorTests: XCTestCase {
         )
         let initialJob = try XCTUnwrap(coordinator.claimPendingJob())
 
-        // Same word & nearby anchor via Ctrl+Hover must not churn jobID
+        // Same word & nearby anchor via Ctrl+Hover must not churn jobID, and an already-claimed job must not re-run.
         let jitteredSelection = makeSelection(
             text: "Attention",
             page: 4,
@@ -228,7 +228,8 @@ final class TranslationCoordinatorTests: XCTestCase {
             cacheStore: cache,
             trigger: .ctrlMouse
         )
-        XCTAssertEqual(coordinator.claimPendingJob()?.jobID, initialJob.jobID)
+        XCTAssertEqual(coordinator.activeTranslationJobID, initialJob.jobID)
+        XCTAssertNil(coordinator.claimPendingJob())
 
         // Error mapping produces friendly Chinese guidance
         coordinator.failJob(initialJob, error: TranslationError.unableToIdentifyLanguage)

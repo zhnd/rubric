@@ -6,12 +6,21 @@ import XCTest
 
 final class LibraryPresentationTests: XCTestCase {
     func testConciseRelativeDateFormattingInChinese() {
-        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        // Fixed historical reference date (2025-10-09 12:00:00 UTC) so "昨天" must respect injected `now`.
+        let now = Date(timeIntervalSince1970: 1_760_011_200)
 
         XCTAssertEqual(LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-15), now: now), "刚刚")
         XCTAssertEqual(LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-17 * 60 - 19), now: now), "17 分钟前")
         XCTAssertEqual(LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-3 * 3600), now: now), "3 小时前")
+        XCTAssertEqual(LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-26 * 3600), now: now), "昨天")
         XCTAssertEqual(LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-3 * 24 * 3600), now: now), "3 天前")
+
+        let twoWeeksAgo = LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-14 * 24 * 3600), now: now)
+        XCTAssertTrue(twoWeeksAgo.contains("月") && twoWeeksAgo.contains("日"))
+        XCTAssertFalse(twoWeeksAgo.contains("年"))
+
+        let lastYear = LibraryDateFormatter.conciseRelativeString(from: now.addingTimeInterval(-400 * 24 * 3600), now: now)
+        XCTAssertTrue(lastYear.contains("年") && lastYear.contains("月") && lastYear.contains("日"))
     }
 
     func testReadingProgressCalculation() {
@@ -81,9 +90,20 @@ final class LibraryPresentationTests: XCTestCase {
         try makeSamplePDF(at: pdfURL)
 
         let cacheKey = "test-cover-\(UUID().uuidString)"
-        let cover = await LibraryThumbnailCache.shared.thumbnail(for: pdfURL, cacheKey: cacheKey)
+        let gridSize = CGSize(width: 360, height: 486)
+        let rowSize = CGSize(width: 144, height: 192)
+        let rowCover = await LibraryThumbnailCache.shared.thumbnail(for: pdfURL, cacheKey: cacheKey, targetPixelSize: rowSize)
+        XCTAssertNotNil(rowCover)
+        // Row-resolution cache entry must not collide with grid-resolution cache lookup.
+        XCTAssertNil(LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: cacheKey, targetPixelSize: gridSize))
+
+        let cover = await LibraryThumbnailCache.shared.thumbnail(for: pdfURL, cacheKey: cacheKey, targetPixelSize: gridSize)
         XCTAssertNotNil(cover)
-        XCTAssertNotNil(LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: cacheKey))
+        XCTAssertNotNil(LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: cacheKey, targetPixelSize: gridSize))
+
+        LibraryThumbnailCache.shared.invalidate(cacheKey: cacheKey)
+        XCTAssertNil(LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: cacheKey, targetPixelSize: gridSize))
+        XCTAssertNil(LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: cacheKey, targetPixelSize: rowSize))
 
         let record = DocumentRecord(
             title: "Agentic Bug Reproduction for Effective Automated Program Repair at Google",
@@ -134,12 +154,7 @@ final class LibraryPresentationTests: XCTestCase {
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         let pngData = rep.representation(using: .png, properties: [:])
         XCTAssertNotNil(pngData)
-
-        let snapshotDir = URL(fileURLWithPath: "/tmp/rubric-offscreen-snapshots", isDirectory: true)
-        try FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
-        if let pngData {
-            try pngData.write(to: snapshotDir.appendingPathComponent("library-redesign.png"))
-        }
+        XCTAssertGreaterThan(pngData?.count ?? 0, 100)
     }
 
     func testAllModelSFSymbolNamesExistInSystemSymbolSet() {

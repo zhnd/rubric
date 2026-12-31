@@ -1,11 +1,18 @@
+import OSLog
 import SwiftData
 import SwiftUI
 
 @main
 struct RubricApp: App {
+    private static let logger = Logger(subsystem: "dev.rubric.app", category: "RubricApp")
+
+    @NSApplicationDelegateAdaptor(RubricAppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.readerCommands) private var readerCommands
 
-    var sharedModelContainer: ModelContainer = {
+    let sharedModelContainer: ModelContainer
+
+    init() {
         let isInMemory = ProcessInfo.processInfo.arguments.contains("--uitest-in-memory")
         let schema = Schema([
             DocumentRecord.self,
@@ -15,17 +22,26 @@ struct RubricApp: App {
             AgentEndpoint.self
         ])
         let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: isInMemory)
+        let container: ModelContainer
         do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+            container = try ModelContainer(for: schema, configurations: [modelConfiguration])
         } catch {
+            Self.logger.fault("Could not initialize SwiftData ModelContainer: \(error.localizedDescription, privacy: .public)")
             fatalError("Could not initialize SwiftData ModelContainer: \(error)")
         }
-    }()
+        self.sharedModelContainer = container
+        ExternalDocumentRouter.shared.configure {
+            container.mainContext
+        }
+    }
 
     var body: some Scene {
-        WindowGroup("Rubric") {
+        let _ = registerWindowOpener()
+
+        WindowGroup("Rubric", id: RubricSceneID.main) {
             RootWorkspaceView()
         }
+        .handlesExternalEvents(matching: [])
         .defaultSize(width: 1180, height: 780)
         .modelContainer(sharedModelContainer)
         .commands {
@@ -198,6 +214,13 @@ struct RubricApp: App {
 
         Settings {
             SettingsView(settings: RubricSettingsStore.shared)
+        }
+    }
+
+    private func registerWindowOpener() {
+        let openMainWindow = openWindow
+        ExternalDocumentRouter.shared.setOpenWorkspaceWindowAction {
+            openMainWindow(id: RubricSceneID.main)
         }
     }
 }

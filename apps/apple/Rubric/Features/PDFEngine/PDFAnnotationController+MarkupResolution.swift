@@ -13,7 +13,57 @@ extension PDFAnnotationController {
     ) -> [PDFAnnotationItem] {
         guard let document, kind.isTextMarkup else { return [] }
         let slices = PDFAnnotationEngine.splitSelectionByPage(selection, in: document)
-        guard !slices.isEmpty else { return [] }
+        return addMarkup(
+            forSlices: slices,
+            kind: kind,
+            color: color,
+            note: note,
+            allowToggleRemoval: allowToggleRemoval
+        )
+    }
+
+    /// Applies zero-stacking text markup directly to explicit 1-based page rects
+    /// (used by Ctrl+Hover translation cards when `pdfView.currentSelection` is not set).
+    @discardableResult
+    func addMarkup(
+        onPage oneBasedPage: Int,
+        pageRects: [[Double]],
+        kind: PDFMarkupKind,
+        color: PDFMarkupColor,
+        note: String = "",
+        allowToggleRemoval: Bool = true
+    ) -> [PDFAnnotationItem] {
+        guard let document,
+              kind.isTextMarkup,
+              let zeroIndex = CoordinateMapper.toZeroBasedPageIndex(oneBasedPage, pageCount: document.pageCount),
+              let page = document.page(at: zeroIndex) else {
+            return []
+        }
+        let rects = CoordinateMapper.fromTuples(pageRects)
+        guard !rects.isEmpty else { return [] }
+        let excerpt = rects
+            .compactMap { page.selection(for: $0)?.string }
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let slice = PageMarkupSlice(pageIndex: zeroIndex, page: page, lineRects: rects, cleanedText: excerpt)
+        return addMarkup(
+            forSlices: [slice],
+            kind: kind,
+            color: color,
+            note: note,
+            allowToggleRemoval: allowToggleRemoval
+        )
+    }
+
+    @discardableResult
+    private func addMarkup(
+        forSlices slices: [PageMarkupSlice],
+        kind: PDFMarkupKind,
+        color: PDFMarkupColor,
+        note: String = "",
+        allowToggleRemoval: Bool = true
+    ) -> [PDFAnnotationItem] {
+        guard kind.isTextMarkup, !slices.isEmpty else { return [] }
 
         if idToAnnotation.isEmpty {
             refreshItems()

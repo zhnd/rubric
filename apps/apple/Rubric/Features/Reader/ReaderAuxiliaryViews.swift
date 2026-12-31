@@ -78,11 +78,21 @@ struct ReaderFloatingOverlays: View {
                 TranslationPopoverView(
                     coordinator: coordinator.translationCoordinator,
                     dictionaryService: coordinator.dictionaryService,
-                    onHighlight: { _, _, _ in
-                        _ = coordinator.navigator.applyMarkupToCurrentSelection(
-                            kind: .highlight,
-                            color: coordinator.navigator.markupTool.color
-                        )
+                    onHighlight: { _, page, rects in
+                        let color = coordinator.navigator.markupTool.color
+                        if !rects.isEmpty {
+                            _ = coordinator.navigator.applyMarkup(
+                                onPage: page,
+                                pageRects: rects,
+                                kind: .highlight,
+                                color: color
+                            )
+                        } else {
+                            _ = coordinator.navigator.applyMarkupToCurrentSelection(
+                                kind: .highlight,
+                                color: color
+                            )
+                        }
                     },
                     onAskAgent: { text, page, rects in
                         coordinator.navigator.clearCtrlHoverHighlight()

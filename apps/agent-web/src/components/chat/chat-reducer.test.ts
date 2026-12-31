@@ -168,5 +168,38 @@ describe("chatSessionReducer", () => {
     assert.equal(state.isStreaming, false);
     assert.equal(state.messages[1]?.status, "error");
     assert.equal(state.messages[1]?.errorMessage, "Bridge disconnected");
+
+    // A trailing STREAM_FINISHED must NOT overwrite an already-errored assistant message
+    const afterFinish = chatSessionReducer(state, {
+      type: "STREAM_FINISHED",
+      assistantMessageId: "a-1",
+    });
+    assert.equal(afterFinish.messages[1]?.status, "error");
+  });
+
+  it("handles STREAM_CANCELED with null assistantMessageId and terminal FAILED task state delta", () => {
+    const { user, assistant } = makeTurnMessages();
+    let state = chatSessionReducer(INITIAL_CHAT_SESSION_STATE, {
+      type: "TURN_STARTED",
+      userMessage: user,
+      assistantMessage: assistant,
+    });
+
+    state = chatSessionReducer(state, {
+      type: "STREAM_DELTA_APPLIED",
+      assistantMessageId: "a-1",
+      delta: {
+        state: TaskState.TASK_STATE_FAILED,
+        statusText: "Upstream failed",
+      },
+    });
+    assert.equal(state.messages[1]?.status, "error");
+
+    const canceledState = chatSessionReducer(
+      { ...state, isStreaming: true, activeAssistantMessageId: "a-1" },
+      { type: "STREAM_CANCELED", assistantMessageId: null }
+    );
+    assert.equal(canceledState.isStreaming, false);
+    assert.equal(canceledState.activeAssistantMessageId, null);
   });
 });

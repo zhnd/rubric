@@ -5,6 +5,7 @@ import {
   type BridgeMethodResultMap,
   RUBRIC_BRIDGE_HANDLER_NAME,
   parseBridgeMethodResult,
+  parseBridgeRequest,
 } from "@rubric/bridge-schema";
 import { BridgeEventBus } from "./event-bus.ts";
 import type {
@@ -40,7 +41,8 @@ export class WebKitRubricBridge implements RubricBridge {
     method: M,
     params: BridgeMethodParamsMap[M]
   ): Promise<BridgeMethodResultMap[M]> {
-    const rawResult = await this.handler.postMessage({ method, params });
+    const validatedRequest = parseBridgeRequest({ method, params });
+    const rawResult = await this.handler.postMessage(validatedRequest);
     return parseBridgeMethodResult(method, rawResult);
   }
 

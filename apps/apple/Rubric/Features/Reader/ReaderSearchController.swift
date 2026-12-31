@@ -14,12 +14,16 @@ final class ReaderSearchController {
     private let performSearch: @MainActor (String, Bool) -> [PDFSearchMatch]
     private let clearResults: @MainActor () -> Void
     private let jumpToMatch: @MainActor (PDFSearchMatch) -> Void
+    private let debounceMilliseconds: Int
+    private var debounceTask: Task<Void, Never>?
 
     init(
+        debounceMilliseconds: Int = 0,
         performSearch: @escaping @MainActor (String, Bool) -> [PDFSearchMatch],
         clearResults: @escaping @MainActor () -> Void,
         jumpToMatch: @escaping @MainActor (PDFSearchMatch) -> Void
     ) {
+        self.debounceMilliseconds = max(0, debounceMilliseconds)
         self.performSearch = performSearch
         self.clearResults = clearResults
         self.jumpToMatch = jumpToMatch
@@ -27,6 +31,7 @@ final class ReaderSearchController {
 
     convenience init(navigator: PDFNavigator) {
         self.init(
+            debounceMilliseconds: 150,
             performSearch: { [weak navigator] query, caseSensitive in
                 guard let navigator else { return [] }
                 navigator.search(query, caseSensitive: caseSensitive)
@@ -51,6 +56,8 @@ final class ReaderSearchController {
     }
 
     func dismiss() {
+        debounceTask?.cancel()
+        debounceTask = nil
         isPresented = false
         isResultsExpanded = false
         matches = []
@@ -59,6 +66,9 @@ final class ReaderSearchController {
     }
 
     func handleQueryChanged() {
+        debounceTask?.cancel()
+        debounceTask = nil
+
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             clearResults()
@@ -67,6 +77,25 @@ final class ReaderSearchController {
             return
         }
 
+        if debounceMilliseconds == 0 {
+            executeCurrentQuery()
+            return
+        }
+
+        let delay = debounceMilliseconds
+        debounceTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+            } catch {
+                return
+            }
+            self?.executeCurrentQuery()
+        }
+    }
+
+    private func executeCurrentQuery() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
         let nextMatches = performSearch(query, caseSensitive)
         matches = nextMatches
         activeIndex = 0

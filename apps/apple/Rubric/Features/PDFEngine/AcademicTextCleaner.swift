@@ -127,25 +127,30 @@ enum AcademicTextCleaner {
     }
 
     private static func findColumnGutter(in lines: [AcademicTextLine]) -> CGFloat? {
-        let sortedByMaxX = lines.map(\.bounds.maxX).sorted()
-        let sortedByMinX = lines.map(\.bounds.minX).sorted()
+        guard lines.count >= 2 else { return nil }
+        let sorted = lines.sorted { lhs, rhs in
+            if lhs.bounds.minX != rhs.bounds.minX {
+                return lhs.bounds.minX < rhs.bounds.minX
+            }
+            return lhs.bounds.maxX < rhs.bounds.maxX
+        }
 
         var bestGutter: CGFloat?
         var bestBalanceScore = -1
+        var prefixMaxX = sorted[0].bounds.maxX
 
-        for candidateRightEdge in sortedByMaxX {
-            for candidateLeftEdge in sortedByMinX where candidateLeftEdge - candidateRightEdge >= 8.0 {
-                let mid = (candidateRightEdge + candidateLeftEdge) * 0.5
-                let leftCount = lines.filter { $0.bounds.maxX <= mid }.count
-                let rightCount = lines.filter { $0.bounds.minX >= mid }.count
-                let unassigned = lines.count - (leftCount + rightCount)
+        for splitIndex in 0..<(sorted.count - 1) {
+            prefixMaxX = max(prefixMaxX, sorted[splitIndex].bounds.maxX)
+            let nextMinX = sorted[splitIndex + 1].bounds.minX
+            let gap = nextMinX - prefixMaxX
+            guard gap >= 8.0 else { continue }
 
-                guard unassigned == 0, leftCount > 0, rightCount > 0 else { continue }
-                let balanceScore = min(leftCount, rightCount) * 1000 + Int(candidateLeftEdge - candidateRightEdge)
-                if balanceScore > bestBalanceScore {
-                    bestBalanceScore = balanceScore
-                    bestGutter = mid
-                }
+            let leftCount = splitIndex + 1
+            let rightCount = sorted.count - leftCount
+            let balanceScore = min(leftCount, rightCount) * 1000 + Int(gap)
+            if balanceScore > bestBalanceScore {
+                bestBalanceScore = balanceScore
+                bestGutter = (prefixMaxX + nextMinX) * 0.5
             }
         }
 

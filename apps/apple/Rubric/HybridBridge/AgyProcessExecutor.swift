@@ -50,6 +50,43 @@ enum AgyProcessOutput: Sendable {
 protocol AgyProcessSession: Sendable {
     var stream: AsyncStream<AgyProcessOutput> { get }
     func cancel() async
+    func terminateImmediately()
+}
+
+extension AgyProcessSession {
+    func terminateImmediately() {}
+}
+
+/// Thread-safe registry of live `FoundationAgyProcessSession` instances so app termination
+/// can synchronously terminate all active `agy` child processes without waiting on async tasks.
+final class ActiveAgyProcessRegistry: @unchecked Sendable {
+    static let shared = ActiveAgyProcessRegistry()
+
+    private let lock = NSLock()
+    private var sessions: [ObjectIdentifier: FoundationAgyProcessSession] = [:]
+
+    var activeCount: Int {
+        lock.withLock { sessions.count }
+    }
+
+    func register(_ session: FoundationAgyProcessSession) {
+        lock.withLock {
+            sessions[ObjectIdentifier(session)] = session
+        }
+    }
+
+    func unregister(_ session: FoundationAgyProcessSession) {
+        lock.withLock {
+            sessions.removeValue(forKey: ObjectIdentifier(session))
+        }
+    }
+
+    func terminateAllImmediately() {
+        let liveSessions = lock.withLock { Array(sessions.values) }
+        for session in liveSessions {
+            session.terminateImmediately()
+        }
+    }
 }
 
 protocol AgyProcessExecuting: Sendable {
@@ -94,75 +131,105 @@ final class FoundationAgyProcessSession: AgyProcessSession, @unchecked Sendable 
             private var stderrClosed = false
             private var terminatedStatus: Int32?
             private var finished = false
+            private var drainWorkItem: DispatchWorkItem?
             private let continuation: AsyncStream<AgyProcessOutput>.Continuation
             private let stdoutHandle: FileHandle
             private let stderrHandle: FileHandle
+            private let onFinished: @Sendable () -> Void
 
             init(
                 continuation: AsyncStream<AgyProcessOutput>.Continuation,
                 stdoutHandle: FileHandle,
-                stderrHandle: FileHandle
+                stderrHandle: FileHandle,
+                onFinished: @escaping @Sendable () -> Void
             ) {
                 self.continuation = continuation
                 self.stdoutHandle = stdoutHandle
                 self.stderrHandle = stderrHandle
+                self.onFinished = onFinished
             }
 
             func markStdoutClosed() {
-                lock.lock()
-                stdoutClosed = true
-                checkFinishLocked()
-                lock.unlock()
+                let didFinish = lock.withLock { () -> Bool in
+                    stdoutClosed = true
+                    return checkFinishLocked()
+                }
+                if didFinish {
+                    onFinished()
+                }
             }
 
             func markStderrClosed() {
-                lock.lock()
-                stderrClosed = true
-                checkFinishLocked()
-                lock.unlock()
+                let didFinish = lock.withLock { () -> Bool in
+                    stderrClosed = true
+                    return checkFinishLocked()
+                }
+                if didFinish {
+                    onFinished()
+                }
             }
 
             func markTerminated(_ status: Int32) {
-                let shouldScheduleDrain: Bool = lock.withLock {
+                let (didFinish, workItem): (Bool, DispatchWorkItem?) = lock.withLock {
                     terminatedStatus = status
-                    checkFinishLocked()
-                    return !finished
+                    if checkFinishLocked() {
+                        return (true, nil)
+                    }
+                    let item = DispatchWorkItem { [weak self] in
+                        self?.forceFinishAfterDrain()
+                    }
+                    drainWorkItem = item
+                    return (false, item)
+                }
+                if didFinish {
+                    onFinished()
+                    return
                 }
                 // Guard against detached grandchild daemons (e.g. shared agy server) holding pipe FDs open after agy exits.
-                if shouldScheduleDrain {
-                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(200)) { [self] in
-                        self.forceFinishAfterDrain()
-                    }
+                if let workItem {
+                    DispatchQueue.global(qos: .utility).asyncAfter(
+                        deadline: .now() + .milliseconds(250),
+                        execute: workItem
+                    )
                 }
             }
 
             private func forceFinishAfterDrain() {
-                let shouldDrain: Int32? = lock.withLock {
+                let statusToFinish: Int32? = lock.withLock {
                     guard !finished, let status = terminatedStatus else { return nil }
                     finished = true
+                    drainWorkItem = nil
                     return status
                 }
-                guard let status = shouldDrain else { return }
+                guard let status = statusToFinish else { return }
                 stdoutHandle.readabilityHandler = nil
                 stderrHandle.readabilityHandler = nil
                 continuation.yield(.terminated(status))
                 continuation.finish()
+                onFinished()
             }
 
-            private func checkFinishLocked() {
+            private func checkFinishLocked() -> Bool {
                 guard !finished, stdoutClosed, stderrClosed, let status = terminatedStatus else {
-                    return
+                    return false
                 }
                 finished = true
+                drainWorkItem?.cancel()
+                drainWorkItem = nil
                 continuation.yield(.terminated(status))
                 continuation.finish()
+                return true
             }
         }
 
         let tracker = CompletionTracker(
             continuation: continuation,
             stdoutHandle: stdoutPipe.fileHandleForReading,
-            stderrHandle: stderrPipe.fileHandleForReading
+            stderrHandle: stderrPipe.fileHandleForReading,
+            onFinished: { [weak self] in
+                guard let self else { return }
+                ActiveAgyProcessRegistry.shared.unregister(self)
+            }
         )
 
         stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
@@ -217,7 +284,36 @@ final class FoundationAgyProcessSession: AgyProcessSession, @unchecked Sendable 
         if process.isRunning {
             Self.logger.warning("Escalating to SIGTERM for agy process pid=\(pid)")
             process.terminate()
+            do {
+                try await Task.sleep(for: .milliseconds(400))
+            } catch {
+                // Continue to SIGKILL check even if caller task is cancelled.
+            }
+            if process.isRunning && pid > 0 {
+                Self.logger.error("Escalating to SIGKILL for agy process pid=\(pid)")
+                Darwin.kill(pid, SIGKILL)
+            }
         }
+    }
+
+    func terminateImmediately() {
+        _ = claimCancellation()
+        guard process.isRunning else {
+            ActiveAgyProcessRegistry.shared.unregister(self)
+            return
+        }
+        let pid = process.processIdentifier
+        Self.logger.warning("Synchronously terminating agy process pid=\(pid)")
+        process.terminate()
+        let deadline = Date().addingTimeInterval(0.1)
+        while process.isRunning && Date() < deadline {
+            usleep(10_000)
+        }
+        if process.isRunning && pid > 0 {
+            Self.logger.error("Force killing agy process pid=\(pid) with SIGKILL")
+            Darwin.kill(pid, SIGKILL)
+        }
+        ActiveAgyProcessRegistry.shared.unregister(self)
     }
 }
 
@@ -262,8 +358,10 @@ struct FoundationAgyProcessExecutor: AgyProcessExecuting {
         )
 
         do {
+            ActiveAgyProcessRegistry.shared.register(session)
             try process.run()
         } catch {
+            ActiveAgyProcessRegistry.shared.unregister(session)
             stdoutPipe.fileHandleForReading.readabilityHandler = nil
             stderrPipe.fileHandleForReading.readabilityHandler = nil
             throw LocalAgyError.launchFailed(error.localizedDescription)

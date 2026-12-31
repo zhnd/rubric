@@ -339,7 +339,7 @@ export function isA2AFetchParams(value: unknown): value is A2AFetchParams {
   }
   if (
     !isNonEmptyString(value.agentId) ||
-    typeof value.path !== "string" ||
+    !isNonEmptyString(value.path) ||
     (value.method !== "GET" && value.method !== "POST")
   ) {
     return false;
@@ -447,7 +447,8 @@ export function isA2AFetchResult(value: unknown): value is A2AFetchResult {
     isPlainObject(value) &&
     typeof value.status === "number" &&
     Number.isInteger(value.status) &&
-    value.status >= 0 &&
+    value.status >= 100 &&
+    value.status <= 599 &&
     isStringRecord(value.headers) &&
     typeof value.body === "string"
   );
@@ -560,6 +561,12 @@ export function isA2AStreamEventPayload(
     return false;
   }
   if (value.message !== undefined && typeof value.message !== "string") {
+    return false;
+  }
+  if (value.kind === "data" && typeof value.payload !== "string") {
+    return false;
+  }
+  if (value.kind === "error" && typeof value.message !== "string") {
     return false;
   }
   return true;

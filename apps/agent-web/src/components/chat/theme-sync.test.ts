@@ -59,6 +59,15 @@ describe("applyThemeToDocument", () => {
       assert.equal(root.props.get("--primary-foreground"), "#ffffff");
       assert.equal(root.props.get("--ring"), "#007aff");
 
+      // macOS medium-bright accents (Green/Orange) switch to high-contrast dark ink
+      applyThemeToDocument({ colorScheme: "light", accentHex: "#34C759" });
+      assert.equal(root.props.get("--primary"), "#34c759");
+      assert.equal(root.props.get("--primary-foreground"), "#09090b");
+
+      applyThemeToDocument({ colorScheme: "light", accentHex: "#FF9500" });
+      assert.equal(root.props.get("--primary"), "#ff9500");
+      assert.equal(root.props.get("--primary-foreground"), "#09090b");
+
       // Bright 3-digit shorthand accent should switch foreground to dark ink
       applyThemeToDocument({ colorScheme: "light", accentHex: "#ff0" });
       assert.equal(root.classes.has("dark"), false);

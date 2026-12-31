@@ -23,6 +23,7 @@ import {
   RUBRIC_A2A_VIRTUAL_BASE_URL,
   RUBRIC_LOCAL_AGENT_ID,
   isNonEmptyString,
+  parseJsonRpcRequestMeta,
   isPlainObject,
   isPositiveInt,
 } from "@rubric/bridge-schema";
@@ -83,22 +84,12 @@ function extractRpcMeta(rawBody: string): {
   method: string | null;
   params: Record<string, unknown> | null;
 } {
-  try {
-    const parsed: unknown = JSON.parse(rawBody);
-    if (!isPlainObject(parsed)) {
-      return { id: null, method: null, params: null };
-    }
-    const rawId = parsed.id;
-    const id =
-      typeof rawId === "string" || typeof rawId === "number" || rawId === null
-        ? rawId
-        : null;
-    const method = typeof parsed.method === "string" ? parsed.method : null;
-    const params = isPlainObject(parsed.params) ? parsed.params : null;
-    return { id, method, params };
-  } catch {
-    return { id: null, method: null, params: null };
-  }
+  const parsed = parseJsonRpcRequestMeta(rawBody);
+  return {
+    id: parsed.id ?? null,
+    method: parsed.method,
+    params: parsed.params,
+  };
 }
 
 function extractPromptAndQuote(params: Record<string, unknown> | null): {

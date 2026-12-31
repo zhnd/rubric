@@ -93,8 +93,14 @@ actor A2ALocalAgyAdapter {
         }
 
         guard let bodyString = params.body,
-              let bodyData = bodyString.data(using: .utf8),
-              let rpc = try? JSONDecoder().decode(JSONRPCRequestEnvelope.self, from: bodyData) else {
+              let bodyData = bodyString.data(using: .utf8) else {
+            return makeJSONRPCErrorResult(id: .null, code: -32700, message: "Invalid JSON-RPC payload")
+        }
+        let rpc: JSONRPCRequestEnvelope
+        do {
+            rpc = try JSONDecoder().decode(JSONRPCRequestEnvelope.self, from: bodyData)
+        } catch {
+            Self.logger.warning("Failed decoding JSON-RPC fetch payload: \(error.localizedDescription, privacy: .public)")
             return makeJSONRPCErrorResult(id: .null, code: -32700, message: "Invalid JSON-RPC payload")
         }
 
@@ -136,7 +142,7 @@ actor A2ALocalAgyAdapter {
                 ?? activeDocumentId
                 ?? UUID().uuidString
             let taskId = parsed.taskId.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
-            switch await executeOneShot(contextId: contextId, parsed: parsed) {
+            switch await executeOneShot(taskId: taskId, contextId: contextId, requestId: reqId, parsed: parsed) {
             case .success(let responseText):
                 let taskObject: [String: JSONValue] = [
                     "id": .string(taskId),
@@ -184,9 +190,33 @@ actor A2ALocalAgyAdapter {
         params: A2AStreamStartParams,
         emit: @escaping @Sendable (A2AStreamEventPayload) async -> Void
     ) async -> A2AStreamStartResult {
-        guard let bodyData = params.body.data(using: .utf8),
-              let rpc = try? JSONDecoder().decode(JSONRPCRequestEnvelope.self, from: bodyData),
-              let parsed = Self.parseSendMessageRequest(rpc) else {
+        guard let bodyData = params.body.data(using: .utf8) else {
+            await emit(
+                A2AStreamEventPayload(
+                    streamId: params.streamId,
+                    kind: .error,
+                    payload: nil,
+                    message: "Invalid SendStreamingMessage JSON-RPC request"
+                )
+            )
+            return A2AStreamStartResult(started: false)
+        }
+        let rpc: JSONRPCRequestEnvelope
+        do {
+            rpc = try JSONDecoder().decode(JSONRPCRequestEnvelope.self, from: bodyData)
+        } catch {
+            Self.logger.warning("Failed decoding SendStreamingMessage JSON-RPC payload: \(error.localizedDescription, privacy: .public)")
+            await emit(
+                A2AStreamEventPayload(
+                    streamId: params.streamId,
+                    kind: .error,
+                    payload: nil,
+                    message: "Invalid SendStreamingMessage JSON-RPC request"
+                )
+            )
+            return A2AStreamStartResult(started: false)
+        }
+        guard let parsed = Self.parseSendMessageRequest(rpc) else {
             await emit(
                 A2AStreamEventPayload(
                     streamId: params.streamId,

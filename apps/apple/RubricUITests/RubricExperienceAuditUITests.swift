@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import CoreText
 import PDFKit
@@ -92,8 +93,17 @@ final class RubricExperienceAuditUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.4)
         let searchField = activeWindow.textFields["在文档中搜索…"].firstMatch
         let hasFocusBeforeClick = (searchField.value(forKey: "hasKeyboardFocus") as? Bool) ?? false
-        activeWindow.typeText("transformer")
+        // Paste ASCII query so Chinese/Japanese macOS IME candidate popups cannot hijack typeText().
+        let pasteboard = NSPasteboard.general
+        let previousClipboard = pasteboard.string(forType: .string)
+        pasteboard.clearContents()
+        pasteboard.setString("transformer", forType: .string)
+        activeWindow.typeKey("v", modifierFlags: .command)
         Thread.sleep(forTimeInterval: 0.5)
+        pasteboard.clearContents()
+        if let previousClipboard {
+            pasteboard.setString(previousClipboard, forType: .string)
+        }
         let searchValueAfterType = (searchField.value as? String) ?? ""
         attachScreenshot(activeWindow, name: "08-search-bar-cmd-f")
         activeWindow.typeKey(.escape, modifierFlags: [])

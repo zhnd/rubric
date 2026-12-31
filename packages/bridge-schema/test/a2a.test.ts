@@ -8,6 +8,7 @@ import {
   createPdfContextDataPart,
   isPdfContextDataPart,
   isPdfContextPayload,
+  parseJsonRpcRequestMeta,
   parsePageCitations,
 } from "../dist/index.js";
 
@@ -156,6 +157,7 @@ describe("parsePageCitations()", () => {
       "[p. 1]",
       "[p.01]",
       "[p.1.5]",
+      "[p.999999999999999999999]",
       "p.1",
     ];
     for (const input of invalidCases) {
@@ -170,5 +172,30 @@ describe("parsePageCitations()", () => {
   it("does not leak regex state across consecutive calls", () => {
     assert.equal(parsePageCitations("[p.2]").length, 1);
     assert.equal(parsePageCitations("[p.9]").length, 1);
+  });
+});
+
+describe("parseJsonRpcRequestMeta()", () => {
+  it("extracts id, method, and params from valid JSON-RPC bodies", () => {
+    const meta = parseJsonRpcRequestMeta(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: "req-42",
+        method: "SendStreamingMessage",
+        params: { message: { role: "ROLE_USER" } },
+      })
+    );
+    assert.equal(meta.id, "req-42");
+    assert.equal(meta.method, "SendStreamingMessage");
+    assert.deepEqual(meta.params, { message: { role: "ROLE_USER" } });
+  });
+
+  it("returns empty metadata without throwing for undefined, malformed, or non-object JSON", () => {
+    for (const raw of [undefined, "", "{broken", "[]", '"str"', "123"]) {
+      const meta = parseJsonRpcRequestMeta(raw);
+      assert.equal(meta.id, undefined);
+      assert.equal(meta.method, null);
+      assert.equal(meta.params, null);
+    }
   });
 });

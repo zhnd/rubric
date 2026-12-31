@@ -11,15 +11,11 @@ struct LibraryBookCard: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var coverImage: NSImage?
     @State private var isHovering = false
+    @State private var fileExists = true
 
     private var fileURL: URL? {
         guard let url = URL(string: document.fileURLString), url.isFileURL else { return nil }
         return url
-    }
-
-    private var fileExists: Bool {
-        guard let fileURL else { return false }
-        return FileManager.default.fileExists(atPath: fileURL.path)
     }
 
     private var thumbnailCacheKey: String {
@@ -84,13 +80,23 @@ struct LibraryBookCard: View {
         .contextMenu {
             documentContextMenuItems
         }
-        .task(id: thumbnailCacheKey) {
-            if let cached = LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: thumbnailCacheKey) {
-                coverImage = cached
+        .task(id: "\(thumbnailCacheKey)-\(document.fileURLString)") {
+            guard let fileURL else {
+                fileExists = false
+                coverImage = nil
                 return
             }
-            guard let fileURL else {
+            let exists = await Task.detached(priority: .utility) {
+                FileManager.default.fileExists(atPath: fileURL.path)
+            }.value
+            guard !Task.isCancelled else { return }
+            fileExists = exists
+            guard exists else {
                 coverImage = nil
+                return
+            }
+            if let cached = LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: thumbnailCacheKey) {
+                coverImage = cached
                 return
             }
             coverImage = await LibraryThumbnailCache.shared.thumbnail(
@@ -226,15 +232,13 @@ struct LibraryDocumentRow: View {
 
     @State private var coverImage: NSImage?
     @State private var isHovering = false
+    @State private var fileExists = true
+
+    private static let rowThumbnailSize = CGSize(width: 144, height: 192)
 
     private var fileURL: URL? {
         guard let url = URL(string: document.fileURLString), url.isFileURL else { return nil }
         return url
-    }
-
-    private var fileExists: Bool {
-        guard let fileURL else { return false }
-        return FileManager.default.fileExists(atPath: fileURL.path)
     }
 
     private var thumbnailCacheKey: String {
@@ -369,16 +373,32 @@ struct LibraryDocumentRow: View {
             Divider()
             Button("从文库移除", role: .destructive, action: onDelete)
         }
-        .task(id: thumbnailCacheKey) {
-            if let cached = LibraryThumbnailCache.shared.cachedThumbnail(cacheKey: thumbnailCacheKey) {
+        .task(id: "\(thumbnailCacheKey)-\(document.fileURLString)") {
+            guard let fileURL else {
+                fileExists = false
+                coverImage = nil
+                return
+            }
+            let exists = await Task.detached(priority: .utility) {
+                FileManager.default.fileExists(atPath: fileURL.path)
+            }.value
+            guard !Task.isCancelled else { return }
+            fileExists = exists
+            guard exists else {
+                coverImage = nil
+                return
+            }
+            if let cached = LibraryThumbnailCache.shared.cachedThumbnail(
+                cacheKey: thumbnailCacheKey,
+                targetPixelSize: Self.rowThumbnailSize
+            ) {
                 coverImage = cached
                 return
             }
-            guard let fileURL else { return }
             coverImage = await LibraryThumbnailCache.shared.thumbnail(
                 for: fileURL,
                 cacheKey: thumbnailCacheKey,
-                targetPixelSize: CGSize(width: 144, height: 192)
+                targetPixelSize: Self.rowThumbnailSize
             )
         }
     }

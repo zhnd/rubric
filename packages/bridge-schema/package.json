@@ -16,7 +16,8 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc"
+    "build": "tsc",
+    "test": "pnpm run build && node --test test/*.test.ts"
   },
   "devDependencies": {
     "typescript": "^5.8.0"

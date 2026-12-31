@@ -64,10 +64,14 @@ extension A2ALocalAgyAdapter {
                 }
                 if let dataValue = partObj["data"],
                    case .object(let dataDict) = dataValue,
-                   dataDict["type"]?.stringValue == "pdf_context",
-                   let encoded = try? JSONEncoder().encode(dataValue),
-                   let pdfCtx = try? JSONDecoder().decode(PdfContextDataPart.self, from: encoded) {
-                    pdfContexts.append(pdfCtx)
+                   dataDict["type"]?.stringValue == "pdf_context" {
+                    do {
+                        let encoded = try JSONEncoder().encode(dataValue)
+                        let pdfCtx = try JSONDecoder().decode(PdfContextDataPart.self, from: encoded)
+                        pdfContexts.append(pdfCtx)
+                    } catch {
+                        Self.logger.warning("Failed decoding pdf_context DataPart: \(error.localizedDescription, privacy: .public)")
+                    }
                 }
             }
         }
@@ -150,11 +154,17 @@ extension A2ALocalAgyAdapter {
             "id": requestId,
             "result": .object(result)
         ]
-        guard let data = try? JSONEncoder().encode(envelope),
-              let json = String(data: data, encoding: .utf8) else {
+        do {
+            let data = try JSONEncoder().encode(envelope)
+            guard let json = String(data: data, encoding: .utf8) else {
+                Self.logger.error("Failed converting encoded SSE frame to UTF-8 string")
+                return nil
+            }
+            return "data: \(json)\n\n"
+        } catch {
+            Self.logger.error("Failed encoding SSE frame: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        return "data: \(json)\n\n"
     }
 
     nonisolated static func statusUpdateObject(
@@ -270,7 +280,7 @@ extension A2ALocalAgyAdapter {
     }
 
     nonisolated static func iso8601Timestamp() -> String {
-        ISO8601DateFormatter().string(from: .now)
+        Date.now.ISO8601Format()
     }
 
     func makeJSONResult(status: Int, object: [String: JSONValue]) -> A2AFetchResult {

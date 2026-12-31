@@ -69,7 +69,7 @@ enum PDFAtomicWriter {
                 try fileManager.moveItem(at: tempURL, to: standardizedDest)
             }
             didMoveTemp = true
-            return try DocumentImporter.computeSHA256(for: standardizedDest)
+            return try FileHashing.computeSHA256(for: standardizedDest)
         } catch {
             logger.error("Atomic PDF write failed for \(standardizedDest.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw PDFAtomicWriteError.writeFailed(error.localizedDescription)

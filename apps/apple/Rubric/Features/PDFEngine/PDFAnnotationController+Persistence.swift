@@ -25,7 +25,7 @@ extension PDFAnnotationController {
         saveDebounceTask?.cancel()
         saveDebounceTask = nil
 
-        if let prior = inFlightSaveTask {
+        while let prior = inFlightSaveTask {
             await prior.value
         }
 
@@ -52,11 +52,14 @@ extension PDFAnnotationController {
             return false
         }
 
+        let writeLock = atomicWriteLock
         let saveTask = Task<Bool, Never> { @MainActor [weak self] in
             guard let self else { return false }
             do {
                 let newHash = try await Task.detached(priority: .userInitiated) {
-                    try PDFAtomicWriter.writeDataAtomically(cleanData, to: fileURL)
+                    try writeLock.withLock {
+                        try PDFAtomicWriter.writeDataAtomically(cleanData, to: fileURL)
+                    }
                 }.value
                 self.updateDocumentRecordAfterWrite(fileURL: fileURL, newHash: newHash)
                 if self.saveGeneration == capturedGeneration {
@@ -74,11 +77,14 @@ extension PDFAnnotationController {
                 return false
             }
         }
-        inFlightSaveTask = Task<Void, Never> {
+        let tracker = Task<Void, Never> {
             _ = await saveTask.value
         }
+        inFlightSaveTask = tracker
         let succeeded = await saveTask.value
-        inFlightSaveTask = nil
+        if inFlightSaveTask == tracker {
+            inFlightSaveTask = nil
+        }
         return succeeded
     }
 
@@ -93,7 +99,9 @@ extension PDFAnnotationController {
         }
         do {
             let cleanData = try PDFAnnotationEngine.cleanDataRepresentation(of: document)
-            let newHash = try PDFAtomicWriter.writeDataAtomically(cleanData, to: fileURL)
+            let newHash = try atomicWriteLock.withLock {
+                try PDFAtomicWriter.writeDataAtomically(cleanData, to: fileURL)
+            }
             updateDocumentRecordAfterWrite(fileURL: fileURL, newHash: newHash)
             hasUnsavedChanges = false
             lastSaveError = nil

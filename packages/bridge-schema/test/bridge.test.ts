@@ -431,7 +431,9 @@ describe("Swift -> JS event validators/parsers (all 4 events)", () => {
     { name: "a2a.streamEvent empty streamId", input: { event: "a2a.streamEvent", payload: { streamId: "", kind: "done" } } },
     { name: "a2a.streamEvent unknown kind", input: { event: "a2a.streamEvent", payload: { streamId: "s-1", kind: "heartbeat" } } },
     { name: "a2a.streamEvent non-string payload", input: { event: "a2a.streamEvent", payload: { streamId: "s-1", kind: "data", payload: 123 } } },
+    { name: "a2a.streamEvent missing payload for data kind", input: { event: "a2a.streamEvent", payload: { streamId: "s-1", kind: "data" } } },
     { name: "a2a.streamEvent non-string message", input: { event: "a2a.streamEvent", payload: { streamId: "s-1", kind: "error", message: {} } } },
+    { name: "a2a.streamEvent missing message for error kind", input: { event: "a2a.streamEvent", payload: { streamId: "s-1", kind: "error" } } },
   ];
 
   for (const tc of invalidEvents) {

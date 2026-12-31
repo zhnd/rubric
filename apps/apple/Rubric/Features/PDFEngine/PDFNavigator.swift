@@ -291,6 +291,36 @@ final class PDFNavigator {
         return created
     }
 
+    @discardableResult
+    func applyMarkup(
+        onPage oneBasedPage: Int,
+        pageRects: [[Double]],
+        kind: PDFMarkupKind,
+        color: PDFMarkupColor,
+        allowToggleRemoval: Bool = true
+    ) -> [PDFAnnotationItem] {
+        clearCtrlHoverHighlight()
+        let created = annotationController.addMarkup(
+            onPage: oneBasedPage,
+            pageRects: pageRects,
+            kind: kind,
+            color: color,
+            allowToggleRemoval: allowToggleRemoval
+        )
+        clearSelection()
+        return created
+    }
+
+    func teardown() {
+        flashClearTask?.cancel()
+        flashClearTask = nil
+        clearFlashAnnotations()
+        clearCtrlHoverHighlight()
+        onPageOrScaleChanged = nil
+        onSelectionAction = nil
+        annotationController.teardown()
+    }
+
     func updateViewportState(from pdfView: RubricNSView) {
         guard let doc = pdfView.document else { return }
         pageCount = doc.pageCount

@@ -90,7 +90,8 @@ enum LibraryDateFormatter {
         }
 
         let calendar = Calendar.current
-        if calendar.isDateInYesterday(date) {
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday) {
             return "昨天"
         }
         if elapsed < 7 * 24 * 3600 {
@@ -98,14 +99,15 @@ enum LibraryDateFormatter {
             return "\(days) 天前"
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
-            formatter.dateFormat = "M月d日"
+        let dateYear = calendar.component(.year, from: date)
+        let nowYear = calendar.component(.year, from: now)
+        let month = calendar.component(.month, from: date)
+        let day = calendar.component(.day, from: date)
+        if dateYear == nowYear {
+            return "\(month)月\(day)日"
         } else {
-            formatter.dateFormat = "yyyy年M月d日"
+            return "\(dateYear)年\(month)月\(day)日"
         }
-        return formatter.string(from: date)
     }
 
     static func readingProgress(for document: DocumentRecord) -> Double {

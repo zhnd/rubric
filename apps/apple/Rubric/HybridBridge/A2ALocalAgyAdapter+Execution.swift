@@ -122,6 +122,9 @@ extension A2ALocalAgyAdapter {
         artifactId: String,
         emit: @escaping @Sendable (A2AStreamEventPayload) async -> Void
     ) async -> AttemptOutcome {
+        if run.isCancelled || Task.isCancelled {
+            return .cancelled
+        }
         let args = Self.buildArguments(
             prompt: prompt,
             conversationId: conversationId,
@@ -135,6 +138,10 @@ extension A2ALocalAgyAdapter {
             return .failed(error.localizedDescription)
         }
         run.session = session
+        if run.isCancelled || Task.isCancelled {
+            await session.cancel()
+            return .cancelled
+        }
 
         var parser = AgyNDJSONParser()
         var stderrBuffer = Data()
@@ -258,10 +265,27 @@ extension A2ALocalAgyAdapter {
     // MARK: - Non-Streaming SendMessage Fallback
 
     func executeOneShot(
+        taskId: String,
         contextId: String,
+        requestId: JSONValue,
         parsed: ParsedSendMessageRequest
     ) async -> Result<String, LocalAgyError> {
+        let streamId = "oneshot-\(taskId)"
+        let run = ActiveRun(
+            streamId: streamId,
+            taskId: taskId,
+            contextId: contextId,
+            requestId: requestId
+        )
+        runsByStreamId[streamId] = run
+        runsByTaskId[taskId] = run
+        streamIdByTaskId[taskId] = streamId
+        defer { cleanupRun(run) }
+
         let config = await configProvider()
+        if run.isCancelled || Task.isCancelled {
+            return .failure(.processFailed("Request cancelled"))
+        }
         let initialConvId = resolveAgyConversationId(for: contextId)
         let includeFull = shouldIncludeFullDocument(for: initialConvId)
         let firstPrompt = Self.buildPrompt(
@@ -271,6 +295,7 @@ extension A2ALocalAgyAdapter {
             includeFullDocument: includeFull
         )
         let first = await runOneShotAttempt(
+            run: run,
             contextId: contextId,
             prompt: firstPrompt,
             conversationId: initialConvId,
@@ -281,6 +306,9 @@ extension A2ALocalAgyAdapter {
         case .success(let text):
             return .success(text)
         case .failure(let err):
+            if run.isCancelled || Task.isCancelled {
+                return .failure(.processFailed("Request cancelled"))
+            }
             if let initialConvId, Self.isStaleConversationError(err.localizedDescription) {
                 clearConversationMapping(for: contextId, staleId: initialConvId)
                 if let onConversationCleared {
@@ -293,6 +321,7 @@ extension A2ALocalAgyAdapter {
                     includeFullDocument: true
                 )
                 return await runOneShotAttempt(
+                    run: run,
                     contextId: contextId,
                     prompt: retryPrompt,
                     conversationId: nil,
@@ -305,12 +334,16 @@ extension A2ALocalAgyAdapter {
     }
 
     private func runOneShotAttempt(
+        run: ActiveRun,
         contextId: String,
         prompt: String,
         conversationId: String?,
         injectedFullDocument: Bool,
         config: LocalAgyConfig
     ) async -> Result<String, LocalAgyError> {
+        if run.isCancelled || Task.isCancelled {
+            return .failure(.processFailed("Request cancelled"))
+        }
         let args = Self.buildArguments(
             prompt: prompt,
             conversationId: conversationId,
@@ -325,6 +358,11 @@ extension A2ALocalAgyAdapter {
         } catch {
             return .failure(.launchFailed(error.localizedDescription))
         }
+        run.session = session
+        if run.isCancelled || Task.isCancelled {
+            await session.cancel()
+            return .failure(.processFailed("Request cancelled"))
+        }
 
         var parser = AgyNDJSONParser()
         var textOutput = ""
@@ -334,6 +372,10 @@ extension A2ALocalAgyAdapter {
         var observedConversationId = conversationId
 
         for await output in session.stream {
+            if run.isCancelled || Task.isCancelled {
+                await session.cancel()
+                return .failure(.processFailed("Request cancelled"))
+            }
             switch output {
             case .stdout(let data):
                 await collectOneShotEvents(
@@ -355,6 +397,10 @@ extension A2ALocalAgyAdapter {
                     failureMessage: &failureMessage
                 )
             }
+        }
+
+        if run.isCancelled || Task.isCancelled {
+            return .failure(.processFailed("Request cancelled"))
         }
 
         if let failureMessage {

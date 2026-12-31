@@ -195,19 +195,30 @@ extension PDFNavigator {
         var items: [OutlineItem] = []
         for idx in 0..<parent.numberOfChildren {
             guard let child = parent.child(at: idx) else { continue }
-            guard let destination = child.destination,
-                  let destPage = destination.page else {
-                continue
-            }
-            let pageIndex = document.index(for: destPage)
-            guard pageIndex != NSNotFound,
-                  let oneBasedPage = CoordinateMapper.toOneBasedPage(pageIndex, pageCount: document.pageCount) else {
-                continue
-            }
-            let label = (child.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let title = label.isEmpty ? "Page \(oneBasedPage)" : label
             let nested = collectOutlineChildren(of: child, in: document, depth: depth + 1)
-            items.append(OutlineItem(title: title, page: oneBasedPage, children: nested))
+            let destination = child.destination ?? (child.action as? PDFActionGoTo)?.destination
+
+            let resolvedOneBasedPage: Int?
+            if let destPage = destination?.page {
+                let pageIndex = document.index(for: destPage)
+                resolvedOneBasedPage = pageIndex != NSNotFound
+                    ? CoordinateMapper.toOneBasedPage(pageIndex, pageCount: document.pageCount)
+                    : nil
+            } else {
+                resolvedOneBasedPage = nil
+            }
+
+            let label = (child.label ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if let oneBasedPage = resolvedOneBasedPage {
+                let title = label.isEmpty ? "Page \(oneBasedPage)" : label
+                items.append(OutlineItem(title: title, page: oneBasedPage, children: nested))
+            } else if !nested.isEmpty {
+                if label.isEmpty {
+                    items.append(contentsOf: nested)
+                } else {
+                    items.append(OutlineItem(title: label, page: nested[0].page, children: nested))
+                }
+            }
         }
         return items
     }

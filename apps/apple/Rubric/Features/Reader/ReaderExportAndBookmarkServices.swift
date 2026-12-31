@@ -86,10 +86,11 @@ enum ReaderExportService {
 
     static func sanitizedFilename(_ raw: String) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-"))
         let cleaned = raw
             .components(separatedBy: invalid)
             .joined(separator: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: trimSet)
         return cleaned.isEmpty ? "rubric-document" : cleaned
     }
 }
@@ -143,7 +144,9 @@ enum ReaderBookmarkService {
     }
 
     static func renameBookmark(_ bookmark: BookmarkRecord, to newTitle: String, modelContext: ModelContext) {
-        bookmark.title = newTitle
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        bookmark.title = trimmed
         do {
             try modelContext.save()
         } catch {

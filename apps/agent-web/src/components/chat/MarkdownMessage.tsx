@@ -4,6 +4,7 @@ import { Children, Fragment, memo, type ReactNode, useMemo } from "react";
 import { parsePageCitations } from "@rubric/bridge-schema";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
+import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { badgeVariants } from "@/components/ui/badge";
 import {
@@ -13,8 +14,10 @@ import {
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
-const REMARK_PLUGINS = [remarkMath];
-const REHYPE_PLUGINS = [rehypeKatex];
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const REHYPE_PLUGINS: [typeof rehypeKatex, { strict: "ignore" }][] = [
+  [rehypeKatex, { strict: "ignore" }],
+];
 
 interface MarkdownMessageProps {
   content: string;
@@ -110,6 +113,26 @@ function createMarkdownComponents(
         {transformChildrenCitations(children, onJumpToPage)}
       </h3>
     ),
+    h4: ({ children }) => (
+      <h4 className="mt-2 mb-1 text-[12.5px] font-semibold tracking-tight first:mt-0">
+        {transformChildrenCitations(children, onJumpToPage)}
+      </h4>
+    ),
+    h5: ({ children }) => (
+      <h5 className="mt-2 mb-1 text-xs font-semibold tracking-tight first:mt-0">
+        {transformChildrenCitations(children, onJumpToPage)}
+      </h5>
+    ),
+    h6: ({ children }) => (
+      <h6 className="mt-2 mb-1 text-xs font-medium text-muted-foreground first:mt-0">
+        {transformChildrenCitations(children, onJumpToPage)}
+      </h6>
+    ),
+    del: ({ children }) => (
+      <del className="text-muted-foreground line-through">
+        {transformChildrenCitations(children, onJumpToPage)}
+      </del>
+    ),
     ul: ({ children }) => (
       <ul className="mb-2.5 list-disc space-y-1 pl-4 last:mb-0">{children}</ul>
     ),
@@ -155,12 +178,13 @@ function createMarkdownComponents(
     ),
     a: ({ href, children }) => {
       const safeHref = href ?? "";
+      const isHttpExternal = /^https?:\/\//i.test(safeHref);
       return (
         <a
           href={safeHref}
           onClick={(event) => {
-            event.preventDefault();
-            if (safeHref) {
+            if (isHttpExternal) {
+              event.preventDefault();
               onOpenExternalURL(safeHref);
             }
           }}

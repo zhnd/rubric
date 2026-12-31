@@ -7,9 +7,11 @@ import {
   RUBRIC_LOCAL_AGENT_ID,
 } from "@rubric/bridge-schema";
 import { type RubricBridge, getRubricBridge } from "@/lib/bridge/rubric-bridge";
+import { reconcileDocumentChange } from "./session-transitions";
 import { applyThemeToDocument } from "./theme-sync";
 
 export interface UseBridgeSessionOptions {
+  bridge?: RubricBridge;
   onQuoteAttached?: (quote: ContextAttachQuotePayload) => void;
 }
 
@@ -34,6 +36,9 @@ export function useBridgeSession(
 ): BridgeSession {
   const bridgeRef = useRef<RubricBridge | null>(null);
   const onQuoteAttachedRef = useRef(options.onQuoteAttached);
+  const prevDocIdRef = useRef<string | null>(null);
+  const contextIdRef = useRef<string | undefined>(undefined);
+  const pendingQuoteRef = useRef<ContextAttachQuotePayload | null>(null);
 
   const [bridge, setBridge] = useState<RubricBridge | null>(null);
   const [isInitialized, setIsInitialized] = useState(false);
@@ -43,16 +48,33 @@ export function useBridgeSession(
     RUBRIC_LOCAL_AGENT_ID
   );
   const [docMeta, setDocMeta] = useState<DocumentMetadata | null>(null);
-  const [contextId, setContextId] = useState<string | undefined>(undefined);
-  const [pendingQuote, setPendingQuote] =
+  const [contextId, setContextIdState] = useState<string | undefined>(
+    undefined
+  );
+  const [pendingQuote, setPendingQuoteState] =
     useState<ContextAttachQuotePayload | null>(null);
+
+  const setContextId = useCallback((next: string | undefined) => {
+    contextIdRef.current = next;
+    setContextIdState(next);
+  }, []);
+
+  const setPendingQuote = useCallback(
+    (next: ContextAttachQuotePayload | null) => {
+      pendingQuoteRef.current = next;
+      setPendingQuoteState(next);
+    },
+    []
+  );
 
   useEffect(() => {
     onQuoteAttachedRef.current = options.onQuoteAttached;
   }, [options.onQuoteAttached]);
 
+  const injectedBridge = options.bridge;
+
   useEffect(() => {
-    const activeBridge = getRubricBridge();
+    const activeBridge = injectedBridge ?? getRubricBridge();
     bridgeRef.current = activeBridge;
     let disposed = false;
 
@@ -63,9 +85,19 @@ export function useBridgeSession(
     const unsubscribeDocument = activeBridge.subscribe(
       "document.changed",
       (nextDoc) => {
+        const reconciled = reconcileDocumentChange(
+          prevDocIdRef.current,
+          contextIdRef.current,
+          pendingQuoteRef.current,
+          nextDoc
+        );
+        prevDocIdRef.current = reconciled.nextDocId;
         setDocMeta(nextDoc);
-        if (nextDoc?.a2aContextId) {
-          setContextId(nextDoc.a2aContextId);
+        if (reconciled.nextContextId !== contextIdRef.current) {
+          setContextId(reconciled.nextContextId);
+        }
+        if (reconciled.nextPendingQuote !== pendingQuoteRef.current) {
+          setPendingQuote(reconciled.nextPendingQuote);
         }
       }
     );
@@ -91,10 +123,15 @@ export function useBridgeSession(
           accentHex: initial.accentHex,
         });
         setActiveAgentId(initial.activeAgentId);
+        const reconciled = reconcileDocumentChange(
+          prevDocIdRef.current,
+          contextIdRef.current,
+          pendingQuoteRef.current,
+          initial.docMeta
+        );
+        prevDocIdRef.current = reconciled.nextDocId;
         setDocMeta(initial.docMeta);
-        if (initial.docMeta?.a2aContextId) {
-          setContextId(initial.docMeta.a2aContextId);
-        }
+        setContextId(reconciled.nextContextId);
         setBootstrapError(null);
         setIsInitialized(true);
       } catch (error) {
@@ -116,7 +153,7 @@ export function useBridgeSession(
       unsubscribeDocument();
       unsubscribeQuote();
     };
-  }, []);
+  }, [injectedBridge, setContextId, setPendingQuote]);
 
   const jumpToPage = useCallback((page: number) => {
     const activeBridge = bridgeRef.current;

@@ -22,6 +22,7 @@ struct LibraryView: View {
     @State private var isDropTargeted = false
     @State private var isImportPickerPresented = false
     @State private var relocatingDocument: DocumentRecord?
+    @State private var isRelocatePickerPresented = false
 
     private let gridColumns = [
         GridItem(.adaptive(minimum: 164, maximum: 194), spacing: 26, alignment: .top)
@@ -67,20 +68,9 @@ struct LibraryView: View {
             }
             .overlay(alignment: .bottom) {
             if let importErrorMessage {
-                HStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                    Text(importErrorMessage)
-                        .font(.callout)
-                    Button("关闭") {
-                        self.importErrorMessage = nil
-                    }
-                    .buttonStyle(.borderless)
+                RubricErrorBanner(message: importErrorMessage) {
+                    self.importErrorMessage = nil
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .rubricFloatingGlass(in: Capsule(), tint: .orange.opacity(0.22))
-                .padding(.bottom, 16)
             }
         }
         .overlay {
@@ -88,8 +78,10 @@ struct LibraryView: View {
                 dropTargetOverlay
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
+        .dropDestination(for: URL.self) { urls, _ in
+            handleDroppedURLs(urls)
+        } isTargeted: { targeted in
+            isDropTargeted = targeted
         }
         .fileImporter(
             isPresented: $isImportPickerPresented,
@@ -104,10 +96,7 @@ struct LibraryView: View {
             }
         }
         .fileImporter(
-            isPresented: Binding(
-                get: { relocatingDocument != nil },
-                set: { if !$0 { relocatingDocument = nil } }
-            ),
+            isPresented: $isRelocatePickerPresented,
             allowedContentTypes: [.pdf],
             allowsMultipleSelection: false
         ) { result in
@@ -358,6 +347,7 @@ struct LibraryView: View {
 
     private func relocateDocument(_ doc: DocumentRecord) {
         relocatingDocument = doc
+        isRelocatePickerPresented = true
     }
 
     private func completeRelocateDocument(_ doc: DocumentRecord, to url: URL) {
@@ -396,50 +386,38 @@ struct LibraryView: View {
         }
     }
 
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !fileProviders.isEmpty else { return false }
+    private func handleDroppedURLs(_ urls: [URL]) -> Bool {
+        let fileURLs = urls.filter(\.isFileURL)
+        guard !fileURLs.isEmpty else { return false }
 
-        for provider in fileProviders {
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
-                if let error {
-                    Task { @MainActor in
-                        importErrorMessage = error.localizedDescription
-                    }
-                    return
-                }
-                let url: URL?
-                if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else {
-                    url = item as? URL
-                }
-                guard let fileURL = url,
-                      fileURL.pathExtension.lowercased() == "pdf" else {
-                    return
-                }
-                Task { @MainActor in
-                    importURLs([fileURL])
-                }
-            }
+        let pdfURLs = fileURLs.filter { $0.pathExtension.lowercased() == "pdf" }
+        let rejected = fileURLs.filter { $0.pathExtension.lowercased() != "pdf" }
+
+        if !pdfURLs.isEmpty {
+            importURLs(pdfURLs)
         }
-        return true
+        if !rejected.isEmpty && pdfURLs.isEmpty {
+            importErrorMessage = "仅支持导入 PDF 文档（忽略了 \(rejected.count) 个非 PDF 文件）。"
+        }
+        return !pdfURLs.isEmpty
     }
 
     private func importURLs(_ urls: [URL]) {
-        var lastOpenedDoc: DocumentRecord?
-        for url in urls {
-            do {
-                let record = try DocumentImporter.importDocument(from: url, modelContext: modelContext)
-                lastOpenedDoc = record
-                importErrorMessage = nil
-            } catch {
-                Self.logger.error("PDF import failed: \(error.localizedDescription, privacy: .public)")
-                importErrorMessage = error.localizedDescription
+        Task { @MainActor in
+            var lastOpenedDoc: DocumentRecord?
+            for url in urls {
+                do {
+                    let record = try await DocumentImporter.importDocumentAsync(from: url, modelContext: modelContext)
+                    lastOpenedDoc = record
+                    importErrorMessage = nil
+                } catch {
+                    Self.logger.error("PDF import failed: \(error.localizedDescription, privacy: .public)")
+                    importErrorMessage = error.localizedDescription
+                }
             }
-        }
-        if urls.count == 1, let doc = lastOpenedDoc {
-            openDocument(doc)
+            if urls.count == 1, let doc = lastOpenedDoc {
+                openDocument(doc)
+            }
         }
     }
 }

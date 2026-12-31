@@ -44,6 +44,7 @@ final class PDFAnnotationController {
     var inFlightSaveTask: Task<Void, Never>?
     var saveGeneration: Int = 0
     var statusClearTask: Task<Void, Never>?
+    let atomicWriteLock = NSLock()
 
     func configure(
         document: PDFDocument,
@@ -69,7 +70,22 @@ final class PDFAnnotationController {
 
     func updateUndoManager(_ newUndoManager: UndoManager) {
         guard undoManager !== newUndoManager else { return }
+        undoManager.removeAllActions(withTarget: self)
         undoManager = newUndoManager
+    }
+
+    func teardown() {
+        flushPendingSaveSync()
+        saveDebounceTask?.cancel()
+        saveDebounceTask = nil
+        statusClearTask?.cancel()
+        statusClearTask = nil
+        while undoManager.groupingLevel > 0 {
+            undoManager.endUndoGrouping()
+        }
+        undoManager.removeAllActions(withTarget: self)
+        activeEdit = nil
+        onAnnotationsMutated = nil
     }
 
     func annotation(for id: UUID) -> PDFAnnotation? {

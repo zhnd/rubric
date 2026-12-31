@@ -42,10 +42,29 @@ struct DocumentMetadata: Codable, Sendable, Equatable {
 }
 
 struct OutlineItem: Codable, Sendable, Equatable, Identifiable {
-    var id: String { "\(page)-\(title)" }
+    let id: UUID
     let title: String
     let page: Int
     let children: [OutlineItem]
+
+    init(id: UUID = UUID(), title: String, page: Int, children: [OutlineItem] = []) {
+        self.id = id
+        self.title = title
+        self.page = page
+        self.children = children
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = UUID()
+        self.title = try container.decode(String.self, forKey: .title)
+        self.page = try container.decode(Int.self, forKey: .page)
+        self.children = try container.decode([OutlineItem].self, forKey: .children)
+    }
+
+    static func == (lhs: OutlineItem, rhs: OutlineItem) -> Bool {
+        lhs.title == rhs.title && lhs.page == rhs.page && lhs.children == rhs.children
+    }
 
     enum CodingKeys: String, CodingKey {
         case title

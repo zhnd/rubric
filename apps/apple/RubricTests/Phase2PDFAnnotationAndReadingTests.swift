@@ -847,8 +847,8 @@ final class Phase2PDFAnnotationAndReadingTests: XCTestCase {
 
     @MainActor
     func testOffscreenUIViewsRenderWithoutFocusGrab() throws {
-        let outDir = URL(fileURLWithPath: "/tmp/rubric-offscreen-snapshots", isDirectory: true)
-        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let outDir = try TestFixtures.makeTempDirectory(prefix: "offscreen-snapshots")
+        defer { try? FileManager.default.removeItem(at: outDir) }
 
         // 1. Sidebar empty outline & annotations tabs (verifies segmented bar stays pinned at top & no double chevron)
         let outlineSidebar = ReaderSidebarView(
